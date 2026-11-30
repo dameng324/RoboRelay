@@ -66,7 +66,12 @@
             <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
           </Grid>
           <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
-          <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+            <arc:NumberField Label="最大执行时间（分钟）" Description="0 表示不限时，超时会强制停止复制。"
+                             Minimum="0" Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}"
+                             Value="{Binding MaxRunMinutes, Mode=TwoWay}"/>
+            <arc:Checkbox Grid.Column="1" Content="成功时也发 Bark" VerticalAlignment="Center" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+          </Grid>
           <arc:Button Name="DeleteButton" HorizontalAlignment="Left" Variant="Ghost" Content="删除任务…" Click="DeleteClick" />
         </StackPanel>
       </ScrollViewer>

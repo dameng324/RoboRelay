@@ -10,6 +10,8 @@ public static class CopyCommand
         var source = DirectoryPath(job.Source);
         var destination = DirectoryPath(job.Destination);
         RejectOverlap(source, destination);
+        if (job.MaxRunMinutes < 0 || job.MaxRunMinutes > SyncJob.MaxRunMinutesLimit)
+            throw new ArgumentException($"最大执行时间须为 0–{SyncJob.MaxRunMinutesLimit} 分钟，0 表示不限时。");
         if (job.Threads is < 1 or > 128 || job.Retries is < 0 or > 100 || job.WaitSeconds is < 0 or > 3600)
             throw new ArgumentException("线程数须为 1–128，重试次数 0–100，重试间隔 0–3600 秒。");
         foreach (var pattern in Patterns(job.ExcludeFiles).Concat(Patterns(job.ExcludeDirs)))

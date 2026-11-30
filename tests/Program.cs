@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
@@ -19,7 +20,8 @@ try
     var minimalStore = new Store(Path.Combine(root, "minimal-profile"));
     File.WriteAllText(Path.Combine(minimalStore.Root, "jobs", "minimal.json"), """{"Name":"Minimal"}""");
     var minimal = minimalStore.LoadJobs().Single();
-    Check(minimal.Threads == 8 && minimal.Restartable && minimal.ExcludeFiles == "", "absent fields retain task defaults");
+    Check(minimal.Threads == 8 && minimal.Restartable && minimal.ExcludeFiles == "" && minimal.MaxRunMinutes == 0,
+        "absent fields retain task defaults including unlimited runtime");
     var engine = new CopyEngine(store);
     var source = Directory.CreateDirectory(Path.Combine(root, "源 & files")).FullName;
     var target = Path.Combine(root, "target copy");
@@ -83,6 +85,35 @@ try
     Check(messages.Count == 1, "success notification off by default");
     await engine.Run(job with { NotifySuccess = true }, false, false, CopyEngine.ManualKey());
     Check(messages.Count == 2 && messages.Last().Contains("成功"), "opt-in success notification");
+
+    var timedEditor = new JobEditor(job with { Id = Guid.NewGuid(), Name = "Timed copy",
+        Destination = Path.Combine(root, "timed target"), WaitSeconds = 120, Retries = 1 });
+    timedEditor.MaxRunMinutes = 1;
+    store.Save(timedEditor.Value());
+    var timedJob = store.LoadJobs().Single(j => j.Id == timedEditor.Original.Id);
+    Check(new JobEditor(timedJob).MaxRunMinutes == 1, "time limit round trips from editor through storage");
+    var heldFile = Path.Combine(source, "blocked.txt");
+    var timer = Stopwatch.StartNew();
+    var key = Store.DailyKey(DateOnly.FromDateTime(DateTime.Now));
+    var log = store.Log(timedJob.Id, key);
+    using (var held = new FileStream(heldFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+    {
+        held.Write("locked until after timeout"u8);
+        held.Flush();
+        var pending = engine.Run(timedJob, false, true, key);
+        while (!File.Exists(log) && !pending.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(10))
+            await Task.Delay(100);
+        Check(File.Exists(log) && engine.IsRunning(timedJob.Id), "real Robocopy started with an exclusively locked source file");
+        var timed = await pending.WaitAsync(TimeSpan.FromSeconds(85));
+        Check(timed.Result == "超时" && timed.Mode == "每日" && timed.ExitCode == null && timed.Ended != null &&
+            timer.Elapsed >= TimeSpan.FromSeconds(59) && !engine.IsRunning(timedJob.Id), "deadline ends a blocked scheduled copy");
+        using var releasedLog = File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None);
+        Check(store.Runs(timedJob.Id).Single().Result == "超时" && timed.Notification == "Bark 已接收" &&
+            messages.Last().Contains("超时"), "timeout is saved and routed to failure notifications");
+    }
+    var retry = await engine.Run(timedJob, false, false, CopyEngine.ManualKey());
+    Check(retry.Result == "成功" && File.ReadAllText(Path.Combine(timedJob.Destination, "blocked.txt")) == "locked until after timeout",
+        "task can run again after its timeout");
     var package = new ReleasePackage(new(0, 2, 0), "sample.exe", new Uri(address + "/asset"), sample.Length,
         Convert.ToHexString(SHA256.HashData(sample)));
     var folder = Path.Combine(root, "updates");

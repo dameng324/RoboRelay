@@ -16,6 +16,7 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
     [ObservableProperty] private decimal threads = job.Threads;
     [ObservableProperty] private decimal retries = job.Retries;
     [ObservableProperty] private decimal waitSeconds = job.WaitSeconds;
+    [ObservableProperty] private decimal maxRunMinutes = job.MaxRunMinutes;
     [ObservableProperty] private string excludeFiles = job.ExcludeFiles;
     [ObservableProperty] private string excludeDirs = job.ExcludeDirs;
     [ObservableProperty] private bool daily = job.Daily;
@@ -34,7 +35,8 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
             Name = Name ?? "", Source = Source ?? "", Destination = Destination ?? "",
             EmptyDirectories = EmptyDirectories, Restartable = Restartable,
             SkipOlder = SkipOlder, FatTimes = FatTimes, Threads = (int)Threads, Retries = (int)Retries,
-            WaitSeconds = (int)WaitSeconds, ExcludeFiles = ExcludeFiles ?? "", ExcludeDirs = ExcludeDirs ?? "",
+            WaitSeconds = (int)WaitSeconds, MaxRunMinutes = (int)MaxRunMinutes,
+            ExcludeFiles = ExcludeFiles ?? "", ExcludeDirs = ExcludeDirs ?? "",
             Daily = Daily, Time = parsed, NotifySuccess = NotifySuccess
         });
     }

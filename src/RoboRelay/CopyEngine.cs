@@ -21,22 +21,18 @@ public sealed class CopyEngine(Store store)
             store.Record(run, replace: false);
             try
             {
-                var code = await Task.Run(async () =>
-                {
-                    CopyCommand.Validate(job);
-                    if (!Directory.Exists(job.Source)) throw new DirectoryNotFoundException($"源目录不可用：{job.Source}");
-                    CopyCommand.RejectOverlap(WindowsSystem.PhysicalPath(job.Source), WindowsSystem.PhysicalPath(job.Destination));
-                    using var process = Process.Start(command) ?? throw new IOException("无法启动 Robocopy。");
-                    await process.WaitForExitAsync();
-                    return process.ExitCode;
-                });
+                var code = await Execute(job, command);
                 run = run with { ExitCode = code, Result = code is >= 0 and < 8 ? "成功" : "失败",
                     Detail = Describe(code) };
+            }
+            catch (OperationCanceledException)
+            {
+                run = run with { Result = "超时", Detail = $"达到最大执行时间 {job.MaxRunMinutes} 分钟，任务已终止。" };
             }
             catch (Exception e) { run = run with { Result = "失败", Detail = e.Message }; }
             run = run with { Ended = DateTimeOffset.Now };
             store.Record(run);
-            if (run.Result == "失败" || job.NotifySuccess)
+            if (run.Result != "成功" || job.NotifySuccess)
             {
                 try
                 {
@@ -56,6 +52,37 @@ public sealed class CopyEngine(Store store)
             return run;
         }
         finally { active.TryRemove(job.Id, out _); }
+    }
+
+    private static async Task<int> Execute(SyncJob job, ProcessStartInfo command)
+    {
+        CopyCommand.Validate(job);
+        using var deadline = new CancellationTokenSource();
+        if (job.MaxRunMinutes > 0)
+            deadline.CancelAfter(TimeSpan.FromMinutes(job.MaxRunMinutes));
+        var token = deadline.Token;
+
+        // Network directory lookups may block. A late lookup cannot launch a copy after timeout.
+        await Task.Run(() =>
+        {
+            if (!Directory.Exists(job.Source)) throw new DirectoryNotFoundException($"源目录不可用：{job.Source}");
+            CopyCommand.RejectOverlap(WindowsSystem.PhysicalPath(job.Source), WindowsSystem.PhysicalPath(job.Destination));
+        }, token).WaitAsync(token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        using var process = Process.Start(command) ?? throw new IOException("无法启动 Robocopy。");
+        try
+        {
+            await process.WaitForExitAsync(token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            if (process.HasExited) return process.ExitCode;
+            try { process.Kill(); }
+            catch (InvalidOperationException) when (process.HasExited) { return process.ExitCode; }
+            await process.WaitForExitAsync().ConfigureAwait(false);
+            throw;
+        }
+        return process.ExitCode;
     }
 
     private static string Describe(int code)

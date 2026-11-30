@@ -4,6 +4,8 @@ namespace RoboRelay;
 
 public sealed record SyncJob
 {
+    // CancelAfter uses a 32-bit millisecond timer on Windows.
+    public static decimal MaxRunMinutesLimit => (uint.MaxValue - 1) / 60_000u;
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Source { get; set; } = "";
@@ -15,6 +17,7 @@ public sealed record SyncJob
     public int Threads { get; set; } = 8;
     public int Retries { get; set; } = 2;
     public int WaitSeconds { get; set; } = 5;
+    public int MaxRunMinutes { get; set; }
     public string ExcludeFiles { get; set; } = "";
     public string ExcludeDirs { get; set; } = "";
     public bool Daily { get; set; }
