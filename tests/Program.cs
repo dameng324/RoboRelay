@@ -36,6 +36,24 @@ try
     var dry = await engine.Run(job, true, false, CopyEngine.ManualKey());
     Check(dry.Result == "成功" && !Directory.Exists(target) && dry.Command.Contains("/L ") &&
         File.ReadAllText(store.Log(job.Id, dry.Key), Encoding.Unicode).Contains("report.txt"), "real Robocopy /L logs without creating destination");
+    var dryLogPath = store.Log(job.Id, dry.Key);
+    var preview = await Store.ReadLogPage(dryLogPath, 0);
+    Check(preview.Text == File.ReadAllText(dryLogPath, Encoding.Unicode) && preview.Next == null,
+        "inline viewer reads the complete Unicode Robocopy log");
+    var largeLog = Path.Combine(root, "large.log");
+    var expectedLog = new string('中', 12_286) + "📁\r\n" + string.Concat(Enumerable.Repeat("历史文件.txt\r\n", 3_000));
+    await File.WriteAllTextAsync(largeLog, expectedLog, Encoding.Unicode);
+    var assembledLog = new StringBuilder();
+    long? offset = 0;
+    int pages = 0;
+    while (offset is long start)
+    {
+        var page = await Store.ReadLogPage(largeLog, start);
+        assembledLog.Append(page.Text);
+        offset = page.Next;
+        pages++;
+    }
+    Check(pages > 1 && assembledLog.ToString() == expectedLog, "large inline log pages preserve Unicode and line boundaries");
     var copied = await engine.Run(job, false, false, CopyEngine.ManualKey());
     Check(copied.ExitCode == 1 && File.ReadAllText(Path.Combine(target, "report.txt")) == "backup evidence" &&
         Directory.Exists(Path.Combine(target, "empty")) && !File.Exists(Path.Combine(target, "scratch.tmp")), "Unicode/space paths, filters and empty directories");

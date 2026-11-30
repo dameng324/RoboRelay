@@ -4,22 +4,22 @@ using Avalonia.Interactivity;
 
 namespace RoboRelay;
 
-public partial class SettingsWindow : Window
+public partial class SettingsView : UserControl
 {
     private readonly Store store;
     private ReleasePackage? available;
-    private bool downloading;
+    internal bool IsDownloading { get; private set; }
+    internal event Action<string>? InstallerReady;
 
-    public SettingsWindow() : this(App.Storage) { }
+    public SettingsView() : this(App.Storage) { }
 
-    internal SettingsWindow(Store store)
+    internal SettingsView(Store store)
     {
         this.store = store;
         InitializeComponent();
         VersionText.Text = $"RoboRelay  {Updater.Current}";
         try { Endpoint.Text = Bark.Reveal(store.Settings.ProtectedBarkUrl); }
         catch (Exception) { Feedback.Text = "无法解密已保存的设备地址，请重新输入。"; }
-        Closing += (_, e) => { if (downloading) e.Cancel = true; };
     }
 
     private void SaveClick(object? sender, RoutedEventArgs e)
@@ -61,15 +61,15 @@ public partial class SettingsWindow : Window
             }
             else
             {
-                downloading = true;
+                IsDownloading = true;
                 Feedback.Text = "正在下载安装包并校验 SHA-256…";
                 var file = await Updater.Download(available, Path.Combine(store.Root, "updates"));
-                downloading = false;
-                Close(file);
+                IsDownloading = false;
+                InstallerReady?.Invoke(file);
             }
         }
         catch (Exception ex) { Feedback.Text = $"更新失败。{ex.Message}"; }
-        finally { downloading = false; UpdateButton.IsEnabled = true; }
+        finally { IsDownloading = false; UpdateButton.IsEnabled = true; }
     }
 
     private void OpenClick(object? sender, RoutedEventArgs e)

@@ -9,19 +9,36 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
     [ObservableProperty] private string name = job.Name;
     [ObservableProperty] private string source = job.Source;
     [ObservableProperty] private string destination = job.Destination;
-    [ObservableProperty] private bool emptyDirectories = job.EmptyDirectories;
-    [ObservableProperty] private bool restartable = job.Restartable;
-    [ObservableProperty] private bool skipOlder = job.SkipOlder;
-    [ObservableProperty] private bool fatTimes = job.FatTimes;
-    [ObservableProperty] private decimal threads = job.Threads;
-    [ObservableProperty] private decimal retries = job.Retries;
-    [ObservableProperty] private decimal waitSeconds = job.WaitSeconds;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool emptyDirectories = job.EmptyDirectories;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool restartable = job.Restartable;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool skipOlder = job.SkipOlder;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool fatTimes = job.FatTimes;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal threads = job.Threads;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal retries = job.Retries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal waitSeconds = job.WaitSeconds;
     [ObservableProperty] private decimal maxRunMinutes = job.MaxRunMinutes;
-    [ObservableProperty] private string excludeFiles = job.ExcludeFiles;
-    [ObservableProperty] private string excludeDirs = job.ExcludeDirs;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeFiles = job.ExcludeFiles;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeDirs = job.ExcludeDirs;
     [ObservableProperty] private bool daily = job.Daily;
     [ObservableProperty] private string time = job.Time.ToString("HH:mm", CultureInfo.InvariantCulture);
-    [ObservableProperty] private bool notifySuccess = job.NotifySuccess;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool notifySuccess = job.NotifySuccess;
+
+    public string CopyOptionsSummary => string.Join(" · ", new[]
+    {
+        $"{Threads} 线程",
+        Retries == 0 ? "不重试" : $"重试 {Retries} 次 / 间隔 {WaitSeconds} 秒",
+        EmptyDirectories ? "包含空目录" : "跳过空目录",
+        Restartable ? "断点续传" : null,
+        SkipOlder ? "跳过较旧源文件" : null,
+        FatTimes ? "两秒时间精度" : null
+    }.Where(part => part != null));
+
+    public string FilterOptionsSummary => string.Join(" · ", new[]
+    {
+        string.IsNullOrWhiteSpace(ExcludeFiles) ? "无文件排除" : $"文件排除 {ExcludeFiles.Trim()}",
+        string.IsNullOrWhiteSpace(ExcludeDirs) ? "无目录排除" : $"目录排除 {ExcludeDirs.Trim()}",
+        NotifySuccess ? "成功通知已开启" : "成功通知已关闭"
+    });
 
     public SyncJob Value()
     {

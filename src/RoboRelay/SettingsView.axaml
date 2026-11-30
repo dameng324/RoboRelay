@@ -1,8 +1,6 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" x:Class="RoboRelay.SettingsWindow"
-        Title="设置与更新" Width="520" SizeToContent="Height" CanResize="False"
-        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
-  <StackPanel Margin="24" Spacing="14">
+<UserControl xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" x:Class="RoboRelay.SettingsView">
+  <StackPanel Spacing="14">
     <TextBlock Text="Bark 通知" Classes="section" />
     <arc:PasswordField Name="Endpoint" Label="设备地址" Placeholder="https://api.day.app/设备密钥"
                        Description="设置后发送失败通知。成功通知可在每个任务中开启。" />
@@ -18,4 +16,4 @@
     </StackPanel>
     <TextBlock Name="Feedback" Classes="note" MinHeight="24" />
   </StackPanel>
-</Window>
+</UserControl>

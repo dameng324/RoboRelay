@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
@@ -48,6 +49,32 @@ public sealed class Store
     private string RunFolder(Guid id) => Path.Combine(History, id.ToString("N"));
     private string RunPath(Guid id, string key) => Path.Combine(RunFolder(id), key + ".json");
     public string Log(Guid id, string key) => Path.Combine(RunFolder(id), key + ".log");
+
+    public static async Task<(string Text, long? Next)> ReadLogPage(string path, long offset)
+    {
+        // /UNILOG writes UTF-16LE; read ahead one code unit to detect more data.
+        const int pageBytes = 24 * 1024;
+        var buffer = new byte[pageBytes + 2];
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        stream.Position = offset;
+        var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, false).ConfigureAwait(false);
+        var count = Math.Min(read, pageBytes);
+        if (read > pageBytes)
+        {
+            // Prefer a line boundary. A very long line may continue on the next page.
+            for (var index = count - 2; index >= pageBytes / 2; index -= 2)
+            {
+                if (buffer[index] != '\n' || buffer[index + 1] != 0) continue;
+                count = index + 2;
+                break;
+            }
+            var last = (char)(buffer[count - 2] | (buffer[count - 1] << 8));
+            if (char.IsHighSurrogate(last) || last == '\r') count -= 2;
+        }
+        var text = Encoding.Unicode.GetString(buffer, 0, count);
+        if (offset == 0 && text.StartsWith('\uFEFF')) text = text[1..];
+        return (text, read > count ? offset + count : null);
+    }
     public static string DailyKey(DateOnly day) => $"daily-{day:yyyyMMdd}";
     public bool HasDaily(Guid id, DateOnly day) => File.Exists(RunPath(id, DailyKey(day)));
     public void Record(RunRecord run, bool replace = true) =>

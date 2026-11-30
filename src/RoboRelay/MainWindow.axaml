@@ -1,4 +1,4 @@
-<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+<arc:ArcWindow xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" xmlns:local="using:RoboRelay"
         x:Class="RoboRelay.MainWindow" x:DataType="local:JobEditor" Title="RoboRelay"
         Icon="/Assets/RoboRelay.ico" Width="1080" Height="820" MinWidth="780" MinHeight="580"
@@ -36,7 +36,7 @@
         </Grid>
       </Border>
       <ScrollViewer Grid.Row="1" Name="EditorScroll">
-        <StackPanel Margin="24,18,24,20" Spacing="16">
+        <StackPanel Margin="24,14,24,16" Spacing="12">
           <Grid ColumnDefinitions="*,Auto,106" ColumnSpacing="16">
             <arc:Input Label="任务名称" Placeholder="例如：工作文档备份" Text="{Binding Name, Mode=TwoWay}" />
             <arc:Checkbox Grid.Column="1" VerticalAlignment="Bottom" Content="每日执行" IsChecked="{Binding Daily, Mode=TwoWay}" />
@@ -48,31 +48,49 @@
             <arc:Input Grid.Row="1" Label="目标目录" Placeholder="本机目录或 UNC 共享路径" Text="{Binding Destination, Mode=TwoWay}" />
             <arc:Button Grid.Row="1" Grid.Column="1" AutomationProperties.Name="浏览目标目录" Variant="Secondary" Content="浏览…" VerticalAlignment="Bottom" Click="DestinationClick" />
           </Grid>
-          <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
-          <TextBlock Text="复制选项" Classes="section"/>
-          <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
-            <arc:NumberField Label="并行线程" Minimum="1" Maximum="128" Value="{Binding Threads, Mode=TwoWay}"/>
-            <arc:NumberField Grid.Column="1" Label="重试次数" Minimum="0" Maximum="100" Value="{Binding Retries, Mode=TwoWay}"/>
-            <arc:NumberField Grid.Column="2" Label="重试间隔（秒）" Minimum="0" Maximum="3600" Value="{Binding WaitSeconds, Mode=TwoWay}"/>
-          </Grid>
-          <WrapPanel ItemSpacing="18" LineSpacing="6">
-            <arc:Checkbox Content="包含空目录" IsChecked="{Binding EmptyDirectories, Mode=TwoWay}" />
-            <arc:Checkbox Content="断点续传" IsChecked="{Binding Restartable, Mode=TwoWay}" />
-            <arc:Checkbox Content="跳过较旧源文件" IsChecked="{Binding SkipOlder, Mode=TwoWay}" />
-            <arc:Checkbox Content="两秒时间精度" IsChecked="{Binding FatTimes, Mode=TwoWay}" />
-          </WrapPanel>
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-            <arc:Input Label="排除文件" Placeholder="*.tmp; *.bak" Text="{Binding ExcludeFiles, Mode=TwoWay}" />
-            <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
-          </Grid>
-          <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
-          <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-            <arc:NumberField Label="最大执行时间（分钟）" Description="0 表示不限时，超时会强制停止复制。"
+          <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+            <arc:NumberField Label="最大执行时间（分钟）" AutomationProperties.HelpText="0 表示不限时，超时会强制停止复制。"
                              Minimum="0" Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}"
                              Value="{Binding MaxRunMinutes, Mode=TwoWay}"/>
-            <arc:Checkbox Grid.Column="1" Content="成功时也发 Bark" VerticalAlignment="Center" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+            <TextBlock Grid.Column="1" Classes="note" Text="0 表示不限时，超时会强制停止复制。"
+                       VerticalAlignment="Bottom" Margin="0,0,0,12" />
           </Grid>
-          <arc:Button Name="DeleteButton" HorizontalAlignment="Left" Variant="Ghost" Content="删除任务…" Click="DeleteClick" />
+          <Expander Name="CopyOptions" HorizontalAlignment="Stretch">
+            <Expander.Header>
+              <StackPanel Spacing="3">
+                <TextBlock Text="高级复制选项" Classes="section" />
+                <TextBlock Text="{Binding CopyOptionsSummary}" Classes="note" />
+              </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                <arc:NumberField Label="并行线程" Minimum="1" Maximum="128" Value="{Binding Threads, Mode=TwoWay}"/>
+                <arc:NumberField Grid.Column="1" Label="重试次数" Minimum="0" Maximum="100" Value="{Binding Retries, Mode=TwoWay}"/>
+                <arc:NumberField Grid.Column="2" Label="重试间隔（秒）" Minimum="0" Maximum="3600" Value="{Binding WaitSeconds, Mode=TwoWay}"/>
+              </Grid>
+              <WrapPanel ItemSpacing="18" LineSpacing="6">
+                <arc:Checkbox Content="包含空目录" IsChecked="{Binding EmptyDirectories, Mode=TwoWay}" />
+                <arc:Checkbox Content="断点续传" IsChecked="{Binding Restartable, Mode=TwoWay}" />
+                <arc:Checkbox Content="跳过较旧源文件" IsChecked="{Binding SkipOlder, Mode=TwoWay}" />
+                <arc:Checkbox Content="两秒时间精度" IsChecked="{Binding FatTimes, Mode=TwoWay}" />
+              </WrapPanel>
+            </StackPanel>
+          </Expander>
+          <Expander Name="FilterOptions" HorizontalAlignment="Stretch">
+            <Expander.Header>
+              <StackPanel Spacing="3">
+                <TextBlock Text="排除规则与通知" Classes="section" />
+                <TextBlock Text="{Binding FilterOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="12">
+              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                <arc:Input Label="排除文件" Placeholder="*.tmp; *.bak" Text="{Binding ExcludeFiles, Mode=TwoWay}" />
+                <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
+              </Grid>
+              <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+            </StackPanel>
+          </Expander>
         </StackPanel>
       </ScrollViewer>
       <ScrollViewer Grid.Row="1" Name="HistoryScroll" IsVisible="False">
@@ -91,13 +109,14 @@
           <Border Name="PreviewPanel" Background="{arc:ArcDesignTokenResource SurfaceMuted}" CornerRadius="6" Padding="10,7">
             <ScrollViewer MaxHeight="60"><SelectableTextBlock Name="PreviewText" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12" TextWrapping="Wrap" /></ScrollViewer>
           </Border>
-          <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="10">
-            <TextBlock Name="Status" Classes="note" VerticalAlignment="Center" />
-            <arc:Button Name="SaveButton" Grid.Column="1" Variant="Secondary" Content="保存任务" Click="SaveClick" />
-            <arc:Button Name="RunButton" Grid.Column="2" Content="执行同步" Click="RunClick" />
+          <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+            <arc:Button Name="DeleteButton" Variant="Danger" Content="删除任务…" Click="DeleteClick" />
+            <TextBlock Name="Status" Grid.Column="1" Classes="note" VerticalAlignment="Center" />
+            <arc:Button Name="SaveButton" Grid.Column="2" Variant="Secondary" Content="保存任务" Click="SaveClick" />
+            <arc:Button Name="RunButton" Grid.Column="3" Content="执行同步" Click="RunClick" />
           </Grid>
         </StackPanel>
       </Border>
     </Grid>
   </Grid>
-</Window>
+</arc:ArcWindow>

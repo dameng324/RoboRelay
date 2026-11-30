@@ -12,7 +12,7 @@ using ArcButton = TKCode.Arc.Button;
 
 namespace RoboRelay;
 
-public partial class MainWindow : Window
+public partial class MainWindow : ArcWindow
 {
     private readonly Store store;
     private readonly CopyEngine engine;
@@ -20,7 +20,8 @@ public partial class MainWindow : Window
     private readonly DailyClock clock = new(DateTime.Now);
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private JobEditor editor = null!;
-    private bool dirty, history, restoring, closingApproved, closingPrompt;
+    private bool dirty, history, restoring, closingApproved, dialogOpen;
+    private readonly List<(RunRecord Run, Control Row)> historyRows = [];
 
     public MainWindow() : this(App.Storage) { }
 
@@ -78,6 +79,7 @@ public partial class MainWindow : Window
         editor.PropertyChanged += EditorChanged;
         dirty = false;
         Dry.IsChecked = false;
+        CopyOptions.IsExpanded = FilterOptions.IsExpanded = false;
         history = false;
         Heading.Text = job.Name.Length == 0 ? "新建同步任务" : job.Name;
         Status.Text = "";
@@ -87,12 +89,23 @@ public partial class MainWindow : Window
 
     private void EditorChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName is nameof(JobEditor.CopyOptionsSummary) or nameof(JobEditor.FilterOptionsSummary)) return;
         dirty = true;
         Preview();
     }
 
-    private async Task<bool> MayDiscard() => !dirty || await Dialogs.Confirm(this,
+    private async Task<bool> MayDiscard() => !dirty || await Confirm(
         "放弃未保存的修改？", "切换任务后，当前表单中的修改将丢失。", "放弃修改");
+
+    private async Task<bool> Confirm(string title, string detail, string action, bool isDanger = false)
+    {
+        dialogOpen = true;
+        try
+        {
+            return await Dialog.ConfirmAsync(this, title, detail, action, "取消", isDanger);
+        }
+        finally { dialogOpen = false; }
+    }
 
     private void RefreshSidebar()
     {
@@ -128,7 +141,7 @@ public partial class MainWindow : Window
         HistoryScroll.IsVisible = history;
         HistoryButton.Content = history ? "返回任务" : "执行历史";
         SaveButton.IsVisible = RunButton.IsVisible = !history;
-        DeleteButton.IsVisible = jobs.Any(j => j.Id == editor.Original.Id);
+        DeleteButton.IsVisible = !history && jobs.Any(j => j.Id == editor.Original.Id);
         UpdateSchedule();
         if (history) FillHistory();
         Preview();
@@ -139,6 +152,7 @@ public partial class MainWindow : Window
         if (editor == null) return;
         var dry = Dry.IsChecked == true;
         var busy = engine.IsRunning(editor.Original.Id);
+        DeleteButton.IsEnabled = !busy;
         try
         {
             var job = editor.Value();
@@ -157,32 +171,32 @@ public partial class MainWindow : Window
 
     private void FillHistory()
     {
+        var runs = store.Runs(editor.Original.Id).ToList();
+        if (HistoryList.Children.Count > 0 && runs.SequenceEqual(historyRows.Select(row => row.Run))) return;
+
+        var existing = historyRows.ToDictionary(row => row.Run, row => row.Row);
+        historyRows.Clear();
+        foreach (var run in runs)
+            historyRows.Add((run, existing.TryGetValue(run, out var row) ? row : BuildHistoryRow(run)));
         HistoryList.Children.Clear();
-        foreach (var run in store.Runs(editor.Original.Id))
-        {
-            var panel = new StackPanel { Spacing = 5 };
-            panel.Children.Add(new TextBlock { Text = $"{run.Started.LocalDateTime:yyyy-MM-dd  HH:mm:ss}     {run.Mode} · {run.Result}",
-                FontWeight = FontWeight.SemiBold });
-            var code = run.ExitCode is int c ? $"返回码 {c}   " : "";
-            var elapsed = run.Ended is { } end ? $"耗时 {(end - run.Started).TotalSeconds:0.#} 秒" : "";
-            panel.Children.Add(new TextBlock { Text = $"{code}{elapsed}   {run.Notification}".Trim(), Classes = { "note" } });
-            if (run.Detail.Length > 0) panel.Children.Add(new TextBlock { Text = run.Detail, TextWrapping = TextWrapping.Wrap });
-            panel.Children.Add(new SelectableTextBlock { Text = run.Command, Classes = { "note" }, TextWrapping = TextWrapping.Wrap });
-            var log = store.Log(run.JobId, run.Key);
-            if (File.Exists(log))
-            {
-                var open = new ArcButton { Content = "查看完整日志", Variant = ButtonVariant.Secondary };
-                open.Click += (_, _) =>
-                {
-                    try { Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"))
-                        { ArgumentList = { log }, UseShellExecute = false }); }
-                    catch (Exception ex) { Status.Text = ex.Message; }
-                };
-                panel.Children.Add(open);
-            }
-            HistoryList.Children.Add(panel);
-        }
+        foreach (var (_, row) in historyRows) HistoryList.Children.Add(row);
         if (HistoryList.Children.Count == 0) HistoryList.Children.Add(new TextBlock { Text = "此任务还没有执行记录。", Classes = { "note" } });
+    }
+
+    private Control BuildHistoryRow(RunRecord run)
+    {
+        var panel = new StackPanel { Spacing = 6 };
+        panel.Children.Add(new TextBlock { Text = $"{run.Started.LocalDateTime:yyyy-MM-dd  HH:mm:ss}     {run.Mode} · {run.Result}",
+            FontWeight = FontWeight.SemiBold });
+        var code = run.ExitCode is int c ? $"返回码 {c}   " : "";
+        var elapsed = run.Ended is { } end ? $"耗时 {(end - run.Started).TotalSeconds:0.#} 秒" : "";
+        panel.Children.Add(new TextBlock { Text = $"{code}{elapsed}   {run.Notification}".Trim(), Classes = { "note" } });
+        if (run.Detail.Length > 0) panel.Children.Add(new TextBlock { Text = run.Detail, TextWrapping = TextWrapping.Wrap });
+        panel.Children.Add(new SelectableTextBlock { Text = run.Command, Classes = { "note" }, TextWrapping = TextWrapping.Wrap });
+        var log = store.Log(run.JobId, run.Key);
+        if (run.Ended != null && File.Exists(log))
+            panel.Children.Add(RunLogView.Create(log));
+        return panel;
     }
 
     private SyncJob SaveForm()
@@ -249,7 +263,7 @@ public partial class MainWindow : Window
     private async void DeleteClick(object? sender, RoutedEventArgs e)
     {
         var id = editor.Original.Id;
-        if (!await Dialogs.Confirm(this, "删除同步任务？", "移除这个任务及其每日调度。已复制的文件和磁盘上的历史记录会保留。", "删除任务")) return;
+        if (!await Confirm("删除同步任务？", "移除这个任务及其每日调度。已复制的文件和磁盘上的历史记录会保留。", "删除任务", isDanger: true)) return;
         if (engine.IsRunning(id)) { Status.Text = "请等待任务执行完毕。"; return; }
         try { store.Delete(id); jobs.RemoveAll(j => j.Id == id); LoadEditor(jobs.FirstOrDefault() ?? new SyncJob()); }
         catch (Exception ex) { Status.Text = ex.Message; }
@@ -277,8 +291,15 @@ public partial class MainWindow : Window
     {
         try
         {
-            var installer = await new SettingsWindow(store).ShowDialog<string?>(this);
-            if (installer == null) return;
+            var settings = new SettingsView(store);
+            var dialog = new Dialog { Title = "设置与更新", CloseButtonName = "关闭设置", Size = ControlSize.Large, Content = settings };
+            dialog.Closing += (_, args) => args.Cancel = settings.IsDownloading;
+            settings.InstallerReady += path => dialog.Close(path);
+            object? result;
+            dialogOpen = true;
+            try { result = await dialog.ShowAsync(this); }
+            finally { dialogOpen = false; }
+            if (result is not string installer) return;
             if (engine.Busy) { Status.Text = "任务仍在执行，请结束后安装更新。"; return; }
             if (!await MayDiscard() || engine.Busy) return;
             Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true });
@@ -291,16 +312,11 @@ public partial class MainWindow : Window
     private async void HandleClosing(object? sender, WindowClosingEventArgs e)
     {
         if (closingApproved) return;
+        if (dialogOpen) { e.Cancel = true; return; }
         if (engine.Busy) { e.Cancel = true; Status.Text = "任务正在执行，可以最小化窗口，完成后即可退出。"; return; }
         if (!dirty) return;
         e.Cancel = true;
-        if (closingPrompt) return;
-        closingPrompt = true;
-        try
-        {
-            if (await Dialogs.Confirm(this, "放弃修改并退出？", "当前任务有尚未保存的修改。", "退出程序") && !engine.Busy)
-            { closingApproved = true; Close(); }
-        }
-        finally { closingPrompt = false; }
+        if (await Confirm("放弃修改并退出？", "当前任务有尚未保存的修改。", "退出程序") && !engine.Busy)
+        { closingApproved = true; Close(); }
     }
 }
