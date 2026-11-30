@@ -6,6 +6,7 @@ namespace RoboRelay;
 
 public sealed class Store
 {
+    private const int LogPageBytes = 24 * 1024;
     public string Root { get; }
     private string Jobs => Path.Combine(Root, "jobs");
     private string History => Path.Combine(Root, "history");
@@ -53,7 +54,7 @@ public sealed class Store
     public static async Task<(string Text, long? Next)> ReadLogPage(string path, long offset)
     {
         // /UNILOG writes UTF-16LE; read ahead one code unit to detect more data.
-        const int pageBytes = 24 * 1024;
+        const int pageBytes = LogPageBytes;
         var buffer = new byte[pageBytes + 2];
         await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
         stream.Position = offset;
@@ -75,6 +76,33 @@ public sealed class Store
         if (offset == 0 && text.StartsWith('\uFEFF')) text = text[1..];
         return (text, read > count ? offset + count : null);
     }
+
+    public static async Task<(string Text, bool Trimmed)> ReadLogTail(string path)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        // Take an aligned snapshot while Robocopy is still writing its UTF-16LE log.
+        var length = stream.Length & ~1L;
+        var offset = Math.Max(0, length - LogPageBytes);
+        stream.Position = offset;
+        var buffer = new byte[(int)(length - offset)];
+        var read = await stream.ReadAtLeastAsync(buffer, buffer.Length, false).ConfigureAwait(false) & ~1;
+        var start = 0;
+        if (offset > 0 && read >= 2)
+        {
+            // Drop the cut-off first line when there is a nearby newline.
+            var scanLimit = Math.Min(read, 1024);
+            while (start < scanLimit && (buffer[start] != '\n' || buffer[start + 1] != 0)) start += 2;
+            if (start < scanLimit) start += 2;
+            else start = char.IsLowSurrogate((char)(buffer[0] | (buffer[1] << 8))) ? 2 : 0;
+        }
+        if (read >= start + 2 && char.IsHighSurrogate((char)(buffer[read - 2] | (buffer[read - 1] << 8))))
+            read -= 2;
+        var text = Encoding.Unicode.GetString(buffer, start, read - start);
+        if (offset == 0 && text.StartsWith('\uFEFF')) text = text[1..];
+        return (text, offset > 0);
+    }
+
+    internal RunRecord ReadRun(Guid id, string key) => Read(RunPath(id, key), AppJson.Default.RunRecord);
     public static string DailyKey(DateOnly day) => $"daily-{day:yyyyMMdd}";
     public bool HasDaily(Guid id, DateOnly day) => File.Exists(RunPath(id, DailyKey(day)));
     public void Record(RunRecord run, bool replace = true) =>

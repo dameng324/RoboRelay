@@ -21,6 +21,8 @@ public partial class MainWindow : ArcWindow
     private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private JobEditor editor = null!;
     private bool dirty, history, restoring, closingApproved, dialogOpen;
+    private RunRecord? outputRun;
+    private bool outputReading, outputSettled;
     private readonly List<(RunRecord Run, Control Row)> historyRows = [];
 
     public MainWindow() : this(App.Storage) { }
@@ -48,7 +50,7 @@ public partial class MainWindow : ArcWindow
         };
         timer.Tick += Tick;
         Closing += HandleClosing;
-        Closed += (_, _) => { timer.Stop(); WindowsSystem.KeepAwake(false); };
+        Closed += (_, _) => { timer.Stop(); outputRun = null; WindowsSystem.KeepAwake(false); };
     }
 
     private IntPtr OnPowerMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -69,6 +71,8 @@ public partial class MainWindow : ArcWindow
                 _ = Execute(job, false, true, Store.DailyKey(today));
         }
         UpdateSchedule();
+        if (StopButton.IsVisible) StopButton.IsEnabled = engine.CanStop(editor.Original.Id);
+        _ = RefreshOutput();
     }
 
     private void LoadEditor(SyncJob job)
@@ -81,6 +85,7 @@ public partial class MainWindow : ArcWindow
         Dry.IsChecked = false;
         CopyOptions.IsExpanded = FilterOptions.IsExpanded = false;
         history = false;
+        outputRun = null;
         Heading.Text = job.Name.Length == 0 ? "新建同步任务" : job.Name;
         Status.Text = "";
         RefreshSidebar();
@@ -137,14 +142,92 @@ public partial class MainWindow : ArcWindow
 
     private void Present()
     {
-        EditorScroll.IsVisible = PreviewHeader.IsVisible = PreviewPanel.IsVisible = !history;
+        var editing = !history && outputRun == null;
+        EditorScroll.IsVisible = PreviewHeader.IsVisible = PreviewPanel.IsVisible = editing;
         HistoryScroll.IsVisible = history;
         HistoryButton.Content = history ? "返回任务" : "执行历史";
-        SaveButton.IsVisible = RunButton.IsVisible = !history;
-        DeleteButton.IsVisible = !history && jobs.Any(j => j.Id == editor.Original.Id);
+        OutputPanel.IsVisible = outputRun != null;
+        LiveButton.IsVisible = outputRun != null || engine.IsRunning(editor.Original.Id);
+        LiveButton.Content = outputRun != null ? "返回任务" : "查看实时输出";
+        var id = editor.Original.Id;
+        var running = engine.IsRunning(id);
+        SaveButton.IsVisible = editing;
+        RunButton.IsVisible = editing && !running;
+        StopButton.IsVisible = running;
+        StopButton.IsEnabled = engine.CanStop(id);
+        DeleteButton.IsVisible = editing && jobs.Any(j => j.Id == editor.Original.Id);
         UpdateSchedule();
         if (history) FillHistory();
         Preview();
+    }
+
+    private void LiveClick(object? sender, RoutedEventArgs e)
+    {
+        if (outputRun != null)
+        {
+            outputRun = null;
+            Present();
+            return;
+        }
+
+        var id = editor.Original.Id;
+        if (engine.ActiveRunKey(id) is not { } key) { Present(); return; }
+        try
+        {
+            outputRun = store.ReadRun(id, key);
+            outputSettled = false;
+            history = false;
+            OutputText.Text = "";
+            OutputLimit.IsVisible = false;
+            OutputStatus.Text = $"{outputRun.Mode} · {outputRun.Result}";
+            OutputScroll.Offset = default;
+            Present();
+            _ = RefreshOutput();
+        }
+        catch (Exception e1) when (e1 is IOException or UnauthorizedAccessException)
+        {
+            Status.Text = $"无法读取执行记录。{e1.Message}";
+        }
+    }
+
+    private async Task RefreshOutput()
+    {
+        if (outputRun is not { } observed || outputReading || outputSettled) return;
+        outputReading = true;
+        try
+        {
+            var run = store.ReadRun(observed.JobId, observed.Key);
+            (string Text, bool Trimmed) tail;
+            try { tail = await Store.ReadLogTail(store.Log(run.JobId, run.Key)); }
+            catch (FileNotFoundException) { tail = ("", false); }
+            if (!ReferenceEquals(outputRun, observed)) return;
+
+            var elapsed = (run.Ended ?? DateTimeOffset.Now) - run.Started;
+            var seconds = Math.Max(0L, (long)elapsed.TotalSeconds);
+            OutputStatus.Text = $"{run.Mode} · {run.Result} · {TimeSpan.FromSeconds(seconds):c}"
+                + (run.Detail.Length == 0 ? "" : $" · {run.Detail}");
+            OutputLimit.IsVisible = tail.Trimmed;
+            OutputLimit.Text = run.Ended == null ? "正在显示日志末尾，完整日志可在执行结束后查看。"
+                : "正在显示日志末尾，可在执行历史中查看完整日志。";
+            var content = tail.Text.Length != 0 ? tail.Text : run.Ended == null
+                ? "等待 Robocopy 输出…" : "本次执行没有 Robocopy 日志输出。";
+            if (content != OutputText.Text)
+            {
+                var following = OutputScroll.Extent.Height - OutputScroll.Viewport.Height - OutputScroll.Offset.Y <= 12;
+                OutputText.Text = content;
+                if (following)
+                    Dispatcher.UIThread.Post(() =>
+                    {
+                        if (ReferenceEquals(outputRun, observed)) OutputScroll.ScrollToEnd();
+                    }, DispatcherPriority.Loaded);
+            }
+            outputSettled = run.Ended != null;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (ReferenceEquals(outputRun, observed)) OutputStatus.Text = $"暂时无法读取实时输出。{e.Message}";
+        }
+        finally { outputReading = false; }
     }
 
     private void Preview()
@@ -243,8 +326,20 @@ public partial class MainWindow : ArcWindow
         catch (Exception ex) { Status.Text = ex.Message; }
     }
 
+    private void StopClick(object? sender, RoutedEventArgs e)
+    {
+        var id = editor.Original.Id;
+        if (engine.TryStop(id) && engine.IsRunning(id)) Status.Text = "已请求停止，正在等待 Robocopy 退出…";
+        StopButton.IsEnabled = false;
+    }
+
     private async void NewClick(object? sender, RoutedEventArgs e) { if (await MayDiscard()) LoadEditor(new SyncJob()); }
-    private void HistoryClick(object? sender, RoutedEventArgs e) { history = !history; Present(); }
+    private void HistoryClick(object? sender, RoutedEventArgs e)
+    {
+        outputRun = null;
+        history = !history;
+        Present();
+    }
     private void DryChanged(object? sender, RoutedEventArgs e) => Preview();
 
     private async Task Pick(bool source)

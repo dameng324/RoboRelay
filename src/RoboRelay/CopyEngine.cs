@@ -1,38 +1,57 @@
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.Diagnostics;
 
 namespace RoboRelay;
 
 public sealed class CopyEngine(Store store)
 {
-    private readonly ConcurrentDictionary<Guid, byte> active = new();
+    private readonly ConcurrentDictionary<Guid, ActiveRun> active = new();
     public bool Busy => !active.IsEmpty;
     public bool IsRunning(Guid id) => active.ContainsKey(id);
+    internal string? ActiveRunKey(Guid id) => active.GetValueOrDefault(id)?.Key;
+    public bool CanStop(Guid id) => active.TryGetValue(id, out var run) && run.CanStop;
+    public bool TryStop(Guid id) => active.TryGetValue(id, out var run) && run.TryStop();
     public static string ManualKey() => Guid.NewGuid().ToString("N");
 
     public async Task<RunRecord> Run(SyncJob job, bool dry, bool scheduled, string key)
     {
-        if (!active.TryAdd(job.Id, 0)) throw new InvalidOperationException("该任务正在执行。");
+        using var execution = new ActiveRun(key);
+        if (!active.TryAdd(job.Id, execution)) throw new InvalidOperationException("该任务正在执行。");
         try
         {
-            var command = CopyCommand.Build(job, dry, store.Log(job.Id, key));
             var run = new RunRecord(job.Id, job.Name, key, scheduled ? "每日" : dry ? "试运行" : "手动",
-                DateTimeOffset.Now, CopyCommand.Display(command));
+                DateTimeOffset.Now, "");
+            ProcessStartInfo? command = null;
+            try
+            {
+                command = CopyCommand.Build(job, dry, store.Log(job.Id, key));
+                run = run with { Command = CopyCommand.Display(command) };
+            }
+            catch (ArgumentException e) { run = run with { Result = "失败", Detail = e.Message }; }
             store.Record(run, replace: false);
             try
             {
-                var code = await Execute(job, command);
-                run = run with { ExitCode = code, Result = code is >= 0 and < 8 ? "成功" : "失败",
-                    Detail = Describe(code) };
+                if (command != null)
+                {
+                    var code = await Execute(job, command, execution.Token);
+                    run = run with { ExitCode = code, Result = code is >= 0 and < 8 ? "成功" : "失败",
+                        Detail = Describe(code) };
+                }
+            }
+            catch (OperationCanceledException) when (execution.Token.IsCancellationRequested)
+            {
+                run = run with { Result = "已停止", Detail = "用户停止了本次执行。" };
             }
             catch (OperationCanceledException)
             {
                 run = run with { Result = "超时", Detail = $"达到最大执行时间 {job.MaxRunMinutes} 分钟，任务已终止。" };
             }
             catch (Exception e) { run = run with { Result = "失败", Detail = e.Message }; }
+            finally { execution.Complete(); }
             run = run with { Ended = DateTimeOffset.Now };
             store.Record(run);
-            if (run.Result != "成功" || job.NotifySuccess)
+            if (run.Result is "失败" or "超时" || (run.Result == "成功" && job.NotifySuccess))
             {
                 try
                 {
@@ -54,13 +73,13 @@ public sealed class CopyEngine(Store store)
         finally { active.TryRemove(job.Id, out _); }
     }
 
-    private static async Task<int> Execute(SyncJob job, ProcessStartInfo command)
+    private static async Task<int> Execute(SyncJob job, ProcessStartInfo command, CancellationToken stop)
     {
         CopyCommand.Validate(job);
-        using var deadline = new CancellationTokenSource();
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stop);
         if (job.MaxRunMinutes > 0)
-            deadline.CancelAfter(TimeSpan.FromMinutes(job.MaxRunMinutes));
-        var token = deadline.Token;
+            cancellation.CancelAfter(TimeSpan.FromMinutes(job.MaxRunMinutes));
+        var token = cancellation.Token;
 
         // Network directory lookups may block. A late lookup cannot launch a copy after timeout.
         await Task.Run(() =>
@@ -78,11 +97,51 @@ public sealed class CopyEngine(Store store)
         {
             if (process.HasExited) return process.ExitCode;
             try { process.Kill(); }
-            catch (InvalidOperationException) when (process.HasExited) { return process.ExitCode; }
+            catch (Exception e) when (e is (InvalidOperationException or Win32Exception) && process.HasExited)
+            {
+                return process.ExitCode;
+            }
             await process.WaitForExitAsync().ConfigureAwait(false);
             throw;
         }
         return process.ExitCode;
+    }
+
+    private sealed class ActiveRun(string key) : IDisposable
+    {
+        private readonly CancellationTokenSource stop = new();
+        private bool acceptingStop = true;
+
+        public string Key { get; } = key;
+        public CancellationToken Token => stop.Token;
+        public bool CanStop
+        {
+            get { lock (stop) return acceptingStop && !stop.IsCancellationRequested; }
+        }
+
+        public bool TryStop()
+        {
+            lock (stop)
+            {
+                if (!acceptingStop || stop.IsCancellationRequested) return false;
+                stop.Cancel();
+                return true;
+            }
+        }
+
+        public void Complete()
+        {
+            lock (stop) acceptingStop = false;
+        }
+
+        public void Dispose()
+        {
+            lock (stop)
+            {
+                acceptingStop = false;
+                stop.Dispose();
+            }
+        }
     }
 
     private static string Describe(int code)

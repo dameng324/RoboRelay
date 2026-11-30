@@ -7,6 +7,26 @@ namespace RoboRelay;
 
 internal static class WindowsSystem
 {
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern IntPtr CommandLineToArgvW(string commandLine, out int count);
+
+    [DllImport("kernel32.dll")]
+    private static extern IntPtr LocalFree(IntPtr memory);
+
+    public static string[] SplitArguments(string arguments)
+    {
+        var memory = CommandLineToArgvW("robocopy.exe " + arguments, out var count);
+        if (memory == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error());
+        try
+        {
+            var result = new string[count - 1];
+            for (var i = 1; i < count; i++)
+                result[i - 1] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(memory, i * IntPtr.Size))!;
+            return result;
+        }
+        finally { LocalFree(memory); }
+    }
+
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern uint SetThreadExecutionState(uint flags);
 

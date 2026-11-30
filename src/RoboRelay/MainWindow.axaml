@@ -27,12 +27,14 @@
     </Border>
     <Grid Grid.Column="1" RowDefinitions="Auto,*,Auto">
       <Border Padding="24,18" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="0,0,0,1">
-        <Grid ColumnDefinitions="*,Auto">
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
           <StackPanel Spacing="3">
             <TextBlock Name="Heading" Classes="heading" TextTrimming="CharacterEllipsis" />
             <TextBlock Name="ScheduleLabel" Classes="note" />
           </StackPanel>
-          <arc:Button Name="HistoryButton" Grid.Column="1" Content="执行历史" Variant="Secondary" VerticalAlignment="Center" Click="HistoryClick" />
+          <arc:Button Name="LiveButton" Grid.Column="1" Content="查看实时输出" Variant="Secondary"
+                      VerticalAlignment="Center" IsVisible="False" Click="LiveClick" />
+          <arc:Button Name="HistoryButton" Grid.Column="2" Content="执行历史" Variant="Secondary" VerticalAlignment="Center" Click="HistoryClick" />
         </Grid>
       </Border>
       <ScrollViewer Grid.Row="1" Name="EditorScroll">
@@ -59,7 +61,7 @@
             <Expander.Header>
               <StackPanel Spacing="3">
                 <TextBlock Text="高级复制选项" Classes="section" />
-                <TextBlock Text="{Binding CopyOptionsSummary}" Classes="note" />
+                <TextBlock Text="{Binding CopyOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </Expander.Header>
             <StackPanel Spacing="12">
@@ -74,12 +76,15 @@
                 <arc:Checkbox Content="跳过较旧源文件" IsChecked="{Binding SkipOlder, Mode=TwoWay}" />
                 <arc:Checkbox Content="两秒时间精度" IsChecked="{Binding FatTimes, Mode=TwoWay}" />
               </WrapPanel>
+              <arc:Input Label="自定义 Robocopy 参数" Placeholder="/MAXAGE:30 /FP"
+                         Description="参数用空格分隔，含空格的路径或文件名请用双引号包裹。"
+                         Text="{Binding AdditionalArguments, Mode=TwoWay}" />
             </StackPanel>
           </Expander>
           <Expander Name="FilterOptions" HorizontalAlignment="Stretch">
             <Expander.Header>
               <StackPanel Spacing="3">
-                <TextBlock Text="排除规则与通知" Classes="section" />
+                <TextBlock Text="筛选、日志与通知" Classes="section" />
                 <TextBlock Text="{Binding FilterOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </Expander.Header>
@@ -88,7 +93,11 @@
                 <arc:Input Label="排除文件" Placeholder="*.tmp; *.bak" Text="{Binding ExcludeFiles, Mode=TwoWay}" />
                 <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
               </Grid>
-              <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+              <WrapPanel ItemSpacing="18" LineSpacing="6">
+                <arc:Checkbox Content="隐藏文件列表 /NFL" IsChecked="{Binding NoFileList, Mode=TwoWay}" />
+                <arc:Checkbox Content="隐藏目录列表 /NDL" IsChecked="{Binding NoDirectoryList, Mode=TwoWay}" />
+                <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+              </WrapPanel>
             </StackPanel>
           </Expander>
         </StackPanel>
@@ -96,6 +105,19 @@
       <ScrollViewer Grid.Row="1" Name="HistoryScroll" IsVisible="False">
         <StackPanel Name="HistoryList" Margin="24" Spacing="12" />
       </ScrollViewer>
+      <Grid Grid.Row="1" Name="OutputPanel" IsVisible="False" Margin="24,16" RowDefinitions="Auto,*" RowSpacing="12">
+        <StackPanel Spacing="4">
+          <TextBlock Text="Robocopy 实时输出" Classes="section" />
+          <TextBlock Name="OutputStatus" Classes="note" />
+          <TextBlock Name="OutputLimit" Classes="note" IsVisible="False" />
+        </StackPanel>
+        <Border Grid.Row="1" Padding="12" CornerRadius="8" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
+          <ScrollViewer Name="OutputScroll" Focusable="True">
+            <SelectableTextBlock Name="OutputText" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12" TextWrapping="Wrap" />
+          </ScrollViewer>
+        </Border>
+      </Grid>
       <Border Grid.Row="2" Padding="24,12,24,16" BorderThickness="0,1,0,0" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
         <StackPanel Spacing="8">
           <Grid Name="PreviewHeader" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
@@ -114,6 +136,7 @@
             <TextBlock Name="Status" Grid.Column="1" Classes="note" VerticalAlignment="Center" />
             <arc:Button Name="SaveButton" Grid.Column="2" Variant="Secondary" Content="保存任务" Click="SaveClick" />
             <arc:Button Name="RunButton" Grid.Column="3" Content="执行同步" Click="RunClick" />
+            <arc:Button Name="StopButton" Grid.Column="3" Variant="Danger" Content="停止执行" IsVisible="False" Click="StopClick" />
           </Grid>
         </StackPanel>
       </Border>

@@ -19,6 +19,9 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
     [ObservableProperty] private decimal maxRunMinutes = job.MaxRunMinutes;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeFiles = job.ExcludeFiles;
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeDirs = job.ExcludeDirs;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private string additionalArguments = job.AdditionalArguments;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noFileList = job.NoFileList;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noDirectoryList = job.NoDirectoryList;
     [ObservableProperty] private bool daily = job.Daily;
     [ObservableProperty] private string time = job.Time.ToString("HH:mm", CultureInfo.InvariantCulture);
     [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool notifySuccess = job.NotifySuccess;
@@ -30,15 +33,18 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
         EmptyDirectories ? "包含空目录" : "跳过空目录",
         Restartable ? "断点续传" : null,
         SkipOlder ? "跳过较旧源文件" : null,
-        FatTimes ? "两秒时间精度" : null
+        FatTimes ? "两秒时间精度" : null,
+        string.IsNullOrWhiteSpace(AdditionalArguments) ? null : $"自定义 {AdditionalArguments.Trim()}"
     }.Where(part => part != null));
 
     public string FilterOptionsSummary => string.Join(" · ", new[]
     {
         string.IsNullOrWhiteSpace(ExcludeFiles) ? "无文件排除" : $"文件排除 {ExcludeFiles.Trim()}",
         string.IsNullOrWhiteSpace(ExcludeDirs) ? "无目录排除" : $"目录排除 {ExcludeDirs.Trim()}",
-        NotifySuccess ? "成功通知已开启" : "成功通知已关闭"
-    });
+        NotifySuccess ? "成功通知已开启" : "成功通知已关闭",
+        NoFileList ? "/NFL" : null,
+        NoDirectoryList ? "/NDL" : null
+    }.Where(part => part != null));
 
     public SyncJob Value()
     {
@@ -54,6 +60,7 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
             SkipOlder = SkipOlder, FatTimes = FatTimes, Threads = (int)Threads, Retries = (int)Retries,
             WaitSeconds = (int)WaitSeconds, MaxRunMinutes = (int)MaxRunMinutes,
             ExcludeFiles = ExcludeFiles ?? "", ExcludeDirs = ExcludeDirs ?? "",
+            AdditionalArguments = AdditionalArguments ?? "", NoFileList = NoFileList, NoDirectoryList = NoDirectoryList,
             Daily = Daily, Time = parsed, NotifySuccess = NotifySuccess
         });
     }

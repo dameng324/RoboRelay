@@ -20,6 +20,9 @@ public sealed record SyncJob
     public int MaxRunMinutes { get; set; }
     public string ExcludeFiles { get; set; } = "";
     public string ExcludeDirs { get; set; } = "";
+    public string AdditionalArguments { get; set; } = "";
+    public bool NoFileList { get; set; }
+    public bool NoDirectoryList { get; set; }
     public bool Daily { get; set; }
     public TimeOnly Time { get; set; } = new(22, 0);
     public bool NotifySuccess { get; set; }
