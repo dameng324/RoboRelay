@@ -1,0 +1,21 @@
+<Window xmlns="https://github.com/avaloniaui" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc" x:Class="RoboRelay.SettingsWindow"
+        Title="设置与更新" Width="520" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <StackPanel Margin="24" Spacing="14">
+    <TextBlock Text="Bark 通知" Classes="section" />
+    <arc:PasswordField Name="Endpoint" Label="设备地址" Placeholder="https://api.day.app/设备密钥"
+                       Description="设置后发送失败通知。成功通知可在每个任务中开启。" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <arc:Button Content="保存通知设置" Click="SaveClick" />
+      <arc:Button Name="TestButton" Variant="Secondary" Content="发送测试通知" Click="TestClick" />
+    </StackPanel>
+    <Border Height="1" Margin="0,4" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
+    <TextBlock Name="VersionText" Classes="section" />
+    <StackPanel Orientation="Horizontal" Spacing="8">
+      <arc:Button Name="UpdateButton" Variant="Secondary" Content="检查更新" Click="UpdateClick" />
+      <arc:Button Variant="Ghost" Content="打开数据目录" Click="OpenClick" />
+    </StackPanel>
+    <TextBlock Name="Feedback" Classes="note" MinHeight="24" />
+  </StackPanel>
+</Window>

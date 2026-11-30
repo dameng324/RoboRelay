@@ -1,0 +1,306 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using TKCode.Arc;
+using ArcButton = TKCode.Arc.Button;
+
+namespace RoboRelay;
+
+public partial class MainWindow : Window
+{
+    private readonly Store store;
+    private readonly CopyEngine engine;
+    private readonly List<SyncJob> jobs;
+    private readonly DailyClock clock = new(DateTime.Now);
+    private readonly DispatcherTimer timer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private JobEditor editor = null!;
+    private bool dirty, history, restoring, closingApproved, closingPrompt;
+
+    public MainWindow() : this(App.Storage) { }
+
+    internal MainWindow(Store store)
+    {
+        this.store = store;
+        engine = new CopyEngine(store);
+        jobs = store.LoadJobs();
+        InitializeComponent();
+        LoadEditor(jobs.FirstOrDefault() ?? new SyncJob());
+        Opened += (_, _) =>
+        {
+            Win32Properties.AddWndProcHookCallback(this, OnPowerMessage);
+            restoring = true;
+            try
+            {
+                Awake.IsChecked = store.Settings.KeepAwake;
+                WindowsSystem.KeepAwake(Awake.IsChecked == true);
+            }
+            catch (Exception e) { Awake.IsChecked = false; Status.Text = e.Message; }
+            finally { restoring = false; }
+            clock.PowerChanged(false, DateTime.Now);
+            timer.Start();
+        };
+        timer.Tick += Tick;
+        Closing += HandleClosing;
+        Closed += (_, _) => { timer.Stop(); WindowsSystem.KeepAwake(false); };
+    }
+
+    private IntPtr OnPowerMessage(IntPtr hwnd, uint msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        const uint wmPowerBroadcast = 0x218;
+        if (msg == wmPowerBroadcast && (int)wParam is 4 or 7 or 18)
+            clock.PowerChanged((int)wParam == 4, DateTime.Now);
+        return IntPtr.Zero;
+    }
+
+    private void Tick(object? sender, EventArgs e)
+    {
+        var now = DateTime.Now;
+        foreach (var job in clock.Tick(now, jobs))
+        {
+            var today = DateOnly.FromDateTime(now);
+            if (!engine.IsRunning(job.Id) && !store.HasDaily(job.Id, today))
+                _ = Execute(job, false, true, Store.DailyKey(today));
+        }
+        UpdateSchedule();
+    }
+
+    private void LoadEditor(SyncJob job)
+    {
+        if (editor != null) editor.PropertyChanged -= EditorChanged;
+        editor = new(job);
+        DataContext = editor;
+        editor.PropertyChanged += EditorChanged;
+        dirty = false;
+        Dry.IsChecked = false;
+        history = false;
+        Heading.Text = job.Name.Length == 0 ? "新建同步任务" : job.Name;
+        Status.Text = "";
+        RefreshSidebar();
+        Present();
+    }
+
+    private void EditorChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        dirty = true;
+        Preview();
+    }
+
+    private async Task<bool> MayDiscard() => !dirty || await Dialogs.Confirm(this,
+        "放弃未保存的修改？", "切换任务后，当前表单中的修改将丢失。", "放弃修改");
+
+    private void RefreshSidebar()
+    {
+        CountLabel.Text = $"同步任务  ·  {jobs.Count}";
+        JobList.Children.Clear();
+        if (jobs.Count == 0) JobList.Children.Add(new TextBlock { Text = "尚无已保存的任务", Classes = { "note" }, Margin = new Thickness(4) });
+        foreach (var job in jobs.OrderBy(j => j.Name))
+        {
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(new TextBlock { Text = job.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
+            text.Children.Add(new TextBlock { Text = engine.IsRunning(job.Id) ? "执行中" :
+                job.Daily ? $"每日  {job.Time:HH:mm}" : "手动执行", Classes = { "note" } });
+            var item = new ArcButton { Content = text, HorizontalAlignment = HorizontalAlignment.Stretch,
+                HorizontalContentAlignment = HorizontalAlignment.Left, Height = 56,
+                Variant = job.Id == editor.Original.Id ? ButtonVariant.Secondary : ButtonVariant.Ghost };
+            item.Click += async (_, _) => { if (job.Id != editor.Original.Id && await MayDiscard()) LoadEditor(job); };
+            JobList.Children.Add(item);
+        }
+    }
+
+    private void UpdateSchedule()
+    {
+        var job = jobs.Find(j => j.Id == editor.Original.Id);
+        if (job?.Daily != true) { ScheduleLabel.Text = "单向复制  ·  手动执行"; return; }
+        var now = DateTime.Now;
+        var next = DailyClock.Next(job, now, store.HasDaily(job.Id, DateOnly.FromDateTime(now)));
+        ScheduleLabel.Text = $"单向复制  ·  下次执行 {next:MM-dd HH:mm}";
+    }
+
+    private void Present()
+    {
+        EditorScroll.IsVisible = PreviewHeader.IsVisible = PreviewPanel.IsVisible = !history;
+        HistoryScroll.IsVisible = history;
+        HistoryButton.Content = history ? "返回任务" : "执行历史";
+        SaveButton.IsVisible = RunButton.IsVisible = !history;
+        DeleteButton.IsVisible = jobs.Any(j => j.Id == editor.Original.Id);
+        UpdateSchedule();
+        if (history) FillHistory();
+        Preview();
+    }
+
+    private void Preview()
+    {
+        if (editor == null) return;
+        var dry = Dry.IsChecked == true;
+        var busy = engine.IsRunning(editor.Original.Id);
+        try
+        {
+            var job = editor.Value();
+            PreviewText.Text = CopyCommand.Display(CopyCommand.Build(job, dry, null));
+            CopyPreview.Value = PreviewText.Text;
+            CopyPreview.IsEnabled = true;
+            SaveButton.IsEnabled = RunButton.IsEnabled = !busy;
+        }
+        catch (ArgumentException e)
+        {
+            PreviewText.Text = e.Message;
+            CopyPreview.IsEnabled = SaveButton.IsEnabled = RunButton.IsEnabled = false;
+        }
+        RunButton.Content = busy ? "执行中…" : (dirty ? "保存并" : "") + (dry ? "试运行" : "执行同步");
+    }
+
+    private void FillHistory()
+    {
+        HistoryList.Children.Clear();
+        foreach (var run in store.Runs(editor.Original.Id))
+        {
+            var panel = new StackPanel { Spacing = 5 };
+            panel.Children.Add(new TextBlock { Text = $"{run.Started.LocalDateTime:yyyy-MM-dd  HH:mm:ss}     {run.Mode} · {run.Result}",
+                FontWeight = FontWeight.SemiBold });
+            var code = run.ExitCode is int c ? $"返回码 {c}   " : "";
+            var elapsed = run.Ended is { } end ? $"耗时 {(end - run.Started).TotalSeconds:0.#} 秒" : "";
+            panel.Children.Add(new TextBlock { Text = $"{code}{elapsed}   {run.Notification}".Trim(), Classes = { "note" } });
+            if (run.Detail.Length > 0) panel.Children.Add(new TextBlock { Text = run.Detail, TextWrapping = TextWrapping.Wrap });
+            panel.Children.Add(new SelectableTextBlock { Text = run.Command, Classes = { "note" }, TextWrapping = TextWrapping.Wrap });
+            var log = store.Log(run.JobId, run.Key);
+            if (File.Exists(log))
+            {
+                var open = new ArcButton { Content = "查看完整日志", Variant = ButtonVariant.Secondary };
+                open.Click += (_, _) =>
+                {
+                    try { Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"))
+                        { ArgumentList = { log }, UseShellExecute = false }); }
+                    catch (Exception ex) { Status.Text = ex.Message; }
+                };
+                panel.Children.Add(open);
+            }
+            HistoryList.Children.Add(panel);
+        }
+        if (HistoryList.Children.Count == 0) HistoryList.Children.Add(new TextBlock { Text = "此任务还没有执行记录。", Classes = { "note" } });
+    }
+
+    private SyncJob SaveForm()
+    {
+        var job = editor.Value();
+        store.Save(job);
+        jobs.RemoveAll(existing => existing.Id == job.Id);
+        jobs.Add(job);
+        dirty = false;
+        Heading.Text = job.Name;
+        RefreshSidebar();
+        Present();
+        return job;
+    }
+
+    private async Task Execute(SyncJob job, bool dry, bool scheduled, string key)
+    {
+        try
+        {
+            var pending = engine.Run(job, dry, scheduled, key);
+            Status.Text = $"{job.Name} · {(dry ? "试运行" : "同步")}执行中…";
+            RefreshSidebar();
+            Present();
+            var result = await pending;
+            Status.Text = $"{job.Name} · {result.Mode}{result.Result}  {result.Detail}  {result.Notification}";
+        }
+        catch (Exception e) { Status.Text = e.Message; }
+        finally { RefreshSidebar(); Present(); }
+    }
+
+    private void SaveClick(object? sender, RoutedEventArgs e)
+    {
+        try { SaveForm(); Status.Text = "任务已保存"; }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private async void RunClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var job = SaveForm();
+            await Execute(job, Dry.IsChecked == true, false, CopyEngine.ManualKey());
+        }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private async void NewClick(object? sender, RoutedEventArgs e) { if (await MayDiscard()) LoadEditor(new SyncJob()); }
+    private void HistoryClick(object? sender, RoutedEventArgs e) { history = !history; Present(); }
+    private void DryChanged(object? sender, RoutedEventArgs e) => Preview();
+
+    private async Task Pick(bool source)
+    {
+        try
+        {
+            var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = source ? "选择源目录" : "选择目标目录" });
+            if (folders.Count == 0 || folders[0].TryGetLocalPath() is not { } path) return;
+            if (source) editor.Source = path; else editor.Destination = path;
+        }
+        catch (Exception e) { Status.Text = e.Message; }
+    }
+
+    private async void SourceClick(object? sender, RoutedEventArgs e) => await Pick(true);
+    private async void DestinationClick(object? sender, RoutedEventArgs e) => await Pick(false);
+    private async void DeleteClick(object? sender, RoutedEventArgs e)
+    {
+        var id = editor.Original.Id;
+        if (!await Dialogs.Confirm(this, "删除同步任务？", "移除这个任务及其每日调度。已复制的文件和磁盘上的历史记录会保留。", "删除任务")) return;
+        if (engine.IsRunning(id)) { Status.Text = "请等待任务执行完毕。"; return; }
+        try { store.Delete(id); jobs.RemoveAll(j => j.Id == id); LoadEditor(jobs.FirstOrDefault() ?? new SyncJob()); }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private void AwakeChanged(object? sender, RoutedEventArgs e)
+    {
+        if (restoring || !IsVisible) return;
+        var enabled = Awake.IsChecked == true;
+        try
+        {
+            WindowsSystem.KeepAwake(enabled);
+            store.SaveSettings(store.Settings with { KeepAwake = enabled });
+            Status.Text = enabled ? "已请求 Windows 保持系统唤醒，屏幕仍可关闭。" : "已恢复系统默认睡眠策略。";
+        }
+        catch (Exception ex)
+        {
+            restoring = true;
+            try { Awake.IsChecked = !enabled; WindowsSystem.KeepAwake(!enabled); }
+            finally { restoring = false; Status.Text = ex.Message; }
+        }
+    }
+
+    private async void SettingsClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var installer = await new SettingsWindow(store).ShowDialog<string?>(this);
+            if (installer == null) return;
+            if (engine.Busy) { Status.Text = "任务仍在执行，请结束后安装更新。"; return; }
+            if (!await MayDiscard() || engine.Busy) return;
+            Process.Start(new ProcessStartInfo(installer) { UseShellExecute = true });
+            closingApproved = true;
+            Close();
+        }
+        catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private async void HandleClosing(object? sender, WindowClosingEventArgs e)
+    {
+        if (closingApproved) return;
+        if (engine.Busy) { e.Cancel = true; Status.Text = "任务正在执行，可以最小化窗口，完成后即可退出。"; return; }
+        if (!dirty) return;
+        e.Cancel = true;
+        if (closingPrompt) return;
+        closingPrompt = true;
+        try
+        {
+            if (await Dialogs.Confirm(this, "放弃修改并退出？", "当前任务有尚未保存的修改。", "退出程序") && !engine.Busy)
+            { closingApproved = true; Close(); }
+        }
+        finally { closingPrompt = false; }
+    }
+}
