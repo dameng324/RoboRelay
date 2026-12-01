@@ -42,7 +42,7 @@ dotnet run --project tests -c Release
 
 安装包及校验清单位于 `artifacts\release\`。集成检查使用独立临时目录调用真实 Robocopy，并用本地 HTTP 服务验证 Bark 和更新下载。要验证原生 GUI 的内部时钟，可运行 `.\tests\native-schedule.ps1 -Executable .\artifacts\publish\RoboRelay.exe`，脚本会等待真实的设定时间，再重启程序检查重复执行。发布后可用 `dotnet run --project tests -c Release -- --released` 检查公开更新源并重新下载校验安装包。
 
-界面使用 Avalonia 12.2.0 和 TKCode.Arc 1.3.1。任务表单使用 Input、NumberField 和 Checkbox，唤醒开关使用 Switch，命令预览使用 CopyButton。[Arc 组件文档](https://docs.tkcode.si/llms.txt) · [Robocopy 参数与返回码](https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy) · [Bark API](https://github.com/Finb/bark-server/blob/master/docs/API_V2.md)
+界面使用 Avalonia 12.2.0 和 TKCode.Arc 1.3.3-preview.2。任务表单使用 Input、NumberField 和 Checkbox，配置分组和历史日志使用 Accordion，滚动区域使用 ScrollArea，命令预览使用 CopyButton。[Arc 组件文档](https://docs.tkcode.si/llms.txt) · [Robocopy 参数与返回码](https://learn.microsoft.com/windows-server/administration/windows-commands/robocopy) · [Bark API](https://github.com/Finb/bark-server/blob/master/docs/API_V2.md)
 
 ## 发布
 

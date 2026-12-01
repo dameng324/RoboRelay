@@ -16,7 +16,7 @@
         </StackPanel>
         <arc:Button Grid.Row="1" Content="＋  新建任务" Variant="Secondary" HorizontalAlignment="Stretch" Click="NewClick" />
         <TextBlock Grid.Row="2" Name="CountLabel" Classes="note" Margin="4,22,0,8" />
-        <ScrollViewer Grid.Row="3"><StackPanel Name="JobList" Spacing="5" /></ScrollViewer>
+        <arc:ScrollArea Grid.Row="3" Label="同步任务"><StackPanel Name="JobList" Spacing="5" /></arc:ScrollArea>
         <StackPanel Grid.Row="4" Spacing="12">
           <Border Height="1" Background="{arc:ArcDesignTokenResource BorderSubtle}" />
           <arc:Switch Name="Awake" Content="保持电脑唤醒" IsCheckedChanged="AwakeChanged" />
@@ -37,7 +37,7 @@
           <arc:Button Name="HistoryButton" Grid.Column="2" Content="执行历史" Variant="Secondary" VerticalAlignment="Center" Click="HistoryClick" />
         </Grid>
       </Border>
-      <ScrollViewer Grid.Row="1" Name="EditorScroll">
+      <arc:ScrollArea Grid.Row="1" Name="EditorScroll" Label="任务配置">
         <StackPanel Margin="24,14,24,16" Spacing="12">
           <arc:Input Label="任务名称" Placeholder="例如：工作文档备份" Text="{Binding Name, Mode=TwoWay}" />
           <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="10" ColumnSpacing="8">
@@ -53,78 +53,80 @@
             <TextBlock Grid.Column="1" Classes="note" Text="0 表示不限时，超时会强制停止复制。"
                        VerticalAlignment="Bottom" Margin="0,0,0,12" />
           </Grid>
-          <Expander Name="ScheduleOptions" HorizontalAlignment="Stretch">
-            <Expander.Header>
-              <StackPanel Spacing="3">
-                <TextBlock Text="每日执行" Classes="section" />
-                <TextBlock Text="{Binding ScheduleSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+          <arc:Accordion ExpandMode="Multiple" ExpandedIndex="-1">
+            <arc:AccordionItem Name="ScheduleOptions" AutomationProperties.Name="每日执行">
+              <arc:AccordionItem.Header>
+                <StackPanel Spacing="3">
+                  <TextBlock Text="每日执行" Classes="section" />
+                  <TextBlock Text="{Binding ScheduleSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </arc:AccordionItem.Header>
+              <StackPanel Spacing="10">
+                <arc:Checkbox Content="启用每日执行" IsChecked="{Binding Daily, Mode=TwoWay}" />
+                <ItemsControl ItemsSource="{Binding Slots}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:SlotEditor">
+                      <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="10" Margin="0,0,0,8">
+                        <arc:Input Label="本地时间" Placeholder="HH:mm" Text="{Binding TimeText, Mode=TwoWay}" />
+                        <arc:NumberField Grid.Column="1" Label="时限（分钟，0 为不限）" Minimum="0"
+                                         Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}" Value="{Binding Minutes, Mode=TwoWay}" />
+                        <arc:Button Grid.Column="2" Variant="Ghost" Content="移除" VerticalAlignment="Bottom" Click="RemoveSlotClick" />
+                      </Grid>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <arc:Button Variant="Secondary" HorizontalAlignment="Left" Content="添加执行时间" Click="AddSlotClick" />
               </StackPanel>
-            </Expander.Header>
-            <StackPanel Spacing="10">
-              <arc:Checkbox Content="启用每日执行" IsChecked="{Binding Daily, Mode=TwoWay}" />
-              <ItemsControl ItemsSource="{Binding Slots}">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate x:DataType="local:SlotEditor">
-                    <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="10" Margin="0,0,0,8">
-                      <arc:Input Label="本地时间" Placeholder="HH:mm" Text="{Binding TimeText, Mode=TwoWay}" />
-                      <arc:NumberField Grid.Column="1" Label="时限（分钟，0 为不限）" Minimum="0"
-                                       Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}" Value="{Binding Minutes, Mode=TwoWay}" />
-                      <arc:Button Grid.Column="2" Variant="Ghost" Content="移除" VerticalAlignment="Bottom" Click="RemoveSlotClick" />
-                    </Grid>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-              <arc:Button Variant="Secondary" HorizontalAlignment="Left" Content="添加执行时间" Click="AddSlotClick" />
-            </StackPanel>
-          </Expander>
-          <Expander Name="CopyOptions" HorizontalAlignment="Stretch">
-            <Expander.Header>
-              <StackPanel Spacing="3">
-                <TextBlock Text="高级复制选项" Classes="section" />
-                <TextBlock Text="{Binding CopyOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            </arc:AccordionItem>
+            <arc:AccordionItem Name="CopyOptions" AutomationProperties.Name="高级复制选项">
+              <arc:AccordionItem.Header>
+                <StackPanel Spacing="3">
+                  <TextBlock Text="高级复制选项" Classes="section" />
+                  <TextBlock Text="{Binding CopyOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </arc:AccordionItem.Header>
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
+                  <arc:NumberField Label="并行线程" Minimum="1" Maximum="128" Value="{Binding Threads, Mode=TwoWay}"/>
+                  <arc:NumberField Grid.Column="1" Label="重试次数" Minimum="0" Maximum="100" Value="{Binding Retries, Mode=TwoWay}"/>
+                  <arc:NumberField Grid.Column="2" Label="重试间隔（秒）" Minimum="0" Maximum="3600" Value="{Binding WaitSeconds, Mode=TwoWay}"/>
+                </Grid>
+                <WrapPanel ItemSpacing="18" LineSpacing="6">
+                  <arc:Checkbox Content="包含空目录" IsChecked="{Binding EmptyDirectories, Mode=TwoWay}" />
+                  <arc:Checkbox Content="断点续传" IsChecked="{Binding Restartable, Mode=TwoWay}" />
+                  <arc:Checkbox Content="跳过较旧源文件" IsChecked="{Binding SkipOlder, Mode=TwoWay}" />
+                  <arc:Checkbox Content="两秒时间精度" IsChecked="{Binding FatTimes, Mode=TwoWay}" />
+                </WrapPanel>
+                <arc:Input Label="自定义 Robocopy 参数" Placeholder="/MAXAGE:30 /FP"
+                           Description="参数用空格分隔，含空格的路径或文件名请用双引号包裹。"
+                           Text="{Binding AdditionalArguments, Mode=TwoWay}" />
               </StackPanel>
-            </Expander.Header>
-            <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,*,*" ColumnSpacing="12">
-                <arc:NumberField Label="并行线程" Minimum="1" Maximum="128" Value="{Binding Threads, Mode=TwoWay}"/>
-                <arc:NumberField Grid.Column="1" Label="重试次数" Minimum="0" Maximum="100" Value="{Binding Retries, Mode=TwoWay}"/>
-                <arc:NumberField Grid.Column="2" Label="重试间隔（秒）" Minimum="0" Maximum="3600" Value="{Binding WaitSeconds, Mode=TwoWay}"/>
-              </Grid>
-              <WrapPanel ItemSpacing="18" LineSpacing="6">
-                <arc:Checkbox Content="包含空目录" IsChecked="{Binding EmptyDirectories, Mode=TwoWay}" />
-                <arc:Checkbox Content="断点续传" IsChecked="{Binding Restartable, Mode=TwoWay}" />
-                <arc:Checkbox Content="跳过较旧源文件" IsChecked="{Binding SkipOlder, Mode=TwoWay}" />
-                <arc:Checkbox Content="两秒时间精度" IsChecked="{Binding FatTimes, Mode=TwoWay}" />
-              </WrapPanel>
-              <arc:Input Label="自定义 Robocopy 参数" Placeholder="/MAXAGE:30 /FP"
-                         Description="参数用空格分隔，含空格的路径或文件名请用双引号包裹。"
-                         Text="{Binding AdditionalArguments, Mode=TwoWay}" />
-            </StackPanel>
-          </Expander>
-          <Expander Name="FilterOptions" HorizontalAlignment="Stretch">
-            <Expander.Header>
-              <StackPanel Spacing="3">
-                <TextBlock Text="筛选、日志与通知" Classes="section" />
-                <TextBlock Text="{Binding FilterOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+            </arc:AccordionItem>
+            <arc:AccordionItem Name="FilterOptions" AutomationProperties.Name="筛选、日志与通知">
+              <arc:AccordionItem.Header>
+                <StackPanel Spacing="3">
+                  <TextBlock Text="筛选、日志与通知" Classes="section" />
+                  <TextBlock Text="{Binding FilterOptionsSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </arc:AccordionItem.Header>
+              <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                  <arc:Input Label="排除文件" Placeholder="*.tmp; *.bak" Text="{Binding ExcludeFiles, Mode=TwoWay}" />
+                  <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
+                </Grid>
+                <WrapPanel ItemSpacing="18" LineSpacing="6">
+                  <arc:Checkbox Content="隐藏文件列表 /NFL" IsChecked="{Binding NoFileList, Mode=TwoWay}" />
+                  <arc:Checkbox Content="隐藏目录列表 /NDL" IsChecked="{Binding NoDirectoryList, Mode=TwoWay}" />
+                  <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
+                </WrapPanel>
               </StackPanel>
-            </Expander.Header>
-            <StackPanel Spacing="12">
-              <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
-                <arc:Input Label="排除文件" Placeholder="*.tmp; *.bak" Text="{Binding ExcludeFiles, Mode=TwoWay}" />
-                <arc:Input Grid.Column="1" Label="排除目录" Placeholder=".git; node_modules" Text="{Binding ExcludeDirs, Mode=TwoWay}" />
-              </Grid>
-              <WrapPanel ItemSpacing="18" LineSpacing="6">
-                <arc:Checkbox Content="隐藏文件列表 /NFL" IsChecked="{Binding NoFileList, Mode=TwoWay}" />
-                <arc:Checkbox Content="隐藏目录列表 /NDL" IsChecked="{Binding NoDirectoryList, Mode=TwoWay}" />
-                <arc:Checkbox Content="成功时也发 Bark" IsChecked="{Binding NotifySuccess, Mode=TwoWay}" />
-              </WrapPanel>
-            </StackPanel>
-          </Expander>
+            </arc:AccordionItem>
+          </arc:Accordion>
         </StackPanel>
-      </ScrollViewer>
-      <ScrollViewer Grid.Row="1" Name="HistoryScroll" IsVisible="False">
+      </arc:ScrollArea>
+      <arc:ScrollArea Grid.Row="1" Name="HistoryScroll" Label="执行历史" IsVisible="False">
         <StackPanel Name="HistoryList" Margin="24" Spacing="12" />
-      </ScrollViewer>
+      </arc:ScrollArea>
       <Grid Grid.Row="1" Name="OutputPanel" IsVisible="False" Margin="24,16" RowDefinitions="Auto,*" RowSpacing="12">
         <StackPanel Spacing="4">
           <TextBlock Text="Robocopy 实时输出" Classes="section" />
@@ -133,9 +135,9 @@
         </StackPanel>
         <Border Grid.Row="1" Padding="12" CornerRadius="8" Background="{arc:ArcDesignTokenResource SurfaceMuted}"
                 BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}" BorderThickness="1">
-          <ScrollViewer Name="OutputScroll" Focusable="True">
+          <arc:ScrollArea Name="OutputScroll" Label="Robocopy 实时输出">
             <SelectableTextBlock Name="OutputText" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12" TextWrapping="Wrap" />
-          </ScrollViewer>
+          </arc:ScrollArea>
         </Border>
       </Grid>
       <Border Grid.Row="2" Padding="24,12,24,16" BorderThickness="0,1,0,0" BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}">
@@ -149,7 +151,7 @@
             <arc:CopyButton Grid.Column="2" Name="CopyPreview" Label="复制命令" />
           </Grid>
           <Border Name="PreviewPanel" Background="{arc:ArcDesignTokenResource SurfaceMuted}" CornerRadius="6" Padding="10,7">
-            <ScrollViewer MaxHeight="60"><SelectableTextBlock Name="PreviewText" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12" TextWrapping="Wrap" /></ScrollViewer>
+            <arc:ScrollArea MaxHeight="60" Label="命令预览"><SelectableTextBlock Name="PreviewText" FontFamily="Cascadia Mono,Consolas,Microsoft YaHei UI" FontSize="12" TextWrapping="Wrap" /></arc:ScrollArea>
           </Border>
           <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
             <arc:Button Name="DeleteButton" Variant="Danger" Content="删除任务…" Click="DeleteClick" />

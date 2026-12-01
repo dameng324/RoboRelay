@@ -9,7 +9,7 @@ namespace RoboRelay;
 
 internal static class RunLogView
 {
-    public static Expander Create(string path)
+    public static Accordion Create(string path)
     {
         var log = new SelectableTextBlock
         {
@@ -18,7 +18,7 @@ internal static class RunLogView
             TextWrapping = TextWrapping.Wrap,
             Margin = new Thickness(4)
         };
-        var scroll = new ScrollViewer { Content = log, MaxHeight = 360, Focusable = true };
+        var scroll = new ScrollArea { Content = log, MaxHeight = 360, Label = "Robocopy 日志正文" };
         var back = new ArcButton { Content = "上一页", Variant = ButtonVariant.Secondary, IsEnabled = false, IsVisible = false };
         var forward = new ArcButton { Content = "下一页", Variant = ButtonVariant.Secondary, IsEnabled = false, IsVisible = false };
         var status = new TextBlock { Classes = { "note" }, VerticalAlignment = VerticalAlignment.Center };
@@ -26,7 +26,7 @@ internal static class RunLogView
         {
             Orientation = Orientation.Horizontal, Spacing = 8, Children = { back, forward, status }
         };
-        var expander = new Expander
+        var item = new AccordionItem
         {
             Header = "Robocopy 日志", HorizontalAlignment = HorizontalAlignment.Stretch,
             Content = new StackPanel { Spacing = 8, Children = { scroll, navigation } }
@@ -69,9 +69,9 @@ internal static class RunLogView
             }
         }
 
-        expander.Expanded += async (_, _) => { if (!loaded) await Load(0); };
+        item.ExpandedChanged += async (_, _) => { if (item.IsExpanded && !loaded) await Load(0); };
         back.Click += async (_, _) => { if (previous.TryPeek(out var offset)) await Load(offset); };
         forward.Click += async (_, _) => { if (next is long offset) await Load(offset); };
-        return expander;
+        return new Accordion { ExpandedIndex = -1, Items = { item } };
     }
 }
