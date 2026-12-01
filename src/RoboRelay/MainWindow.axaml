@@ -39,11 +39,7 @@
       </Border>
       <ScrollViewer Grid.Row="1" Name="EditorScroll">
         <StackPanel Margin="24,14,24,16" Spacing="12">
-          <Grid ColumnDefinitions="*,Auto,106" ColumnSpacing="16">
-            <arc:Input Label="任务名称" Placeholder="例如：工作文档备份" Text="{Binding Name, Mode=TwoWay}" />
-            <arc:Checkbox Grid.Column="1" VerticalAlignment="Bottom" Content="每日执行" IsChecked="{Binding Daily, Mode=TwoWay}" />
-            <arc:Input Grid.Column="2" Label="本地时间" IsEnabled="{Binding Daily}" Text="{Binding Time, Mode=TwoWay}" />
-          </Grid>
+          <arc:Input Label="任务名称" Placeholder="例如：工作文档备份" Text="{Binding Name, Mode=TwoWay}" />
           <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto" RowSpacing="10" ColumnSpacing="8">
             <arc:Input Label="源目录" Placeholder="选择要复制的文件夹" Text="{Binding Source, Mode=TwoWay}" />
             <arc:Button Grid.Column="1" AutomationProperties.Name="浏览源目录" Variant="Secondary" Content="浏览…" VerticalAlignment="Bottom" Click="SourceClick" />
@@ -51,12 +47,36 @@
             <arc:Button Grid.Row="1" Grid.Column="1" AutomationProperties.Name="浏览目标目录" Variant="Secondary" Content="浏览…" VerticalAlignment="Bottom" Click="DestinationClick" />
           </Grid>
           <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-            <arc:NumberField Label="最大执行时间（分钟）" AutomationProperties.HelpText="0 表示不限时，超时会强制停止复制。"
+            <arc:NumberField Label="手动执行默认时限（分钟）" AutomationProperties.HelpText="0 表示不限时，超时会强制停止复制。"
                              Minimum="0" Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}"
                              Value="{Binding MaxRunMinutes, Mode=TwoWay}"/>
             <TextBlock Grid.Column="1" Classes="note" Text="0 表示不限时，超时会强制停止复制。"
                        VerticalAlignment="Bottom" Margin="0,0,0,12" />
           </Grid>
+          <Expander Name="ScheduleOptions" HorizontalAlignment="Stretch">
+            <Expander.Header>
+              <StackPanel Spacing="3">
+                <TextBlock Text="每日执行" Classes="section" />
+                <TextBlock Text="{Binding ScheduleSummary}" Classes="note" MaxLines="2" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+            </Expander.Header>
+            <StackPanel Spacing="10">
+              <arc:Checkbox Content="启用每日执行" IsChecked="{Binding Daily, Mode=TwoWay}" />
+              <ItemsControl ItemsSource="{Binding Slots}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate x:DataType="local:SlotEditor">
+                    <Grid ColumnDefinitions="*,*,Auto" ColumnSpacing="10" Margin="0,0,0,8">
+                      <arc:Input Label="本地时间" Placeholder="HH:mm" Text="{Binding TimeText, Mode=TwoWay}" />
+                      <arc:NumberField Grid.Column="1" Label="时限（分钟，0 为不限）" Minimum="0"
+                                       Maximum="{x:Static local:SyncJob.MaxRunMinutesLimit}" Value="{Binding Minutes, Mode=TwoWay}" />
+                      <arc:Button Grid.Column="2" Variant="Ghost" Content="移除" VerticalAlignment="Bottom" Click="RemoveSlotClick" />
+                    </Grid>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+              <arc:Button Variant="Secondary" HorizontalAlignment="Left" Content="添加执行时间" Click="AddSlotClick" />
+            </StackPanel>
+          </Expander>
           <Expander Name="CopyOptions" HorizontalAlignment="Stretch">
             <Expander.Header>
               <StackPanel Spacing="3">

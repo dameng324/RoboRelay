@@ -24,6 +24,11 @@ try
         "absent fields retain task defaults including unlimited runtime");
     Check(minimal.AdditionalArguments == "" && !minimal.NoFileList && !minimal.NoDirectoryList,
         "existing tasks keep standard file and directory output");
+    File.WriteAllText(Path.Combine(minimalStore.Root, "jobs", "legacy.json"),
+        """{"Name":"Legacy","Time":"09:15:00","MaxRunMinutes":37,"Daily":true}""");
+    var legacy = minimalStore.LoadJobs().Single(j => j.Name == "Legacy");
+    Check(legacy.Slots.SequenceEqual([new DailySlot(new(9, 15), 37)]) && legacy.MaxRunMinutes == 37,
+        "legacy time and shared limit migrate together");
     var engine = new CopyEngine(store);
     var source = Directory.CreateDirectory(Path.Combine(root, "源 & files")).FullName;
     var target = Path.Combine(root, "target copy");
@@ -31,7 +36,7 @@ try
     File.WriteAllText(Path.Combine(source, "scratch.tmp"), "ignored");
     Directory.CreateDirectory(Path.Combine(source, "empty"));
     var job = CopyCommand.Validate(new SyncJob { Name = "Documents", Source = source, Destination = target,
-        ExcludeFiles = "*.tmp;other*", Time = new(12, 0), Daily = true });
+        ExcludeFiles = "*.tmp;other*", Slots = [new(new(12, 0), 3), new(new(18, 30), 7)], Daily = true });
     store.Save(job);
     store.Save(job with { Id = Guid.NewGuid(), Name = "Secondary", Daily = false });
     Check(new Store(store.Root).LoadJobs().Count == 2, "multiple jobs survive reload");
@@ -77,9 +82,28 @@ try
     sleeping.PowerChanged(false, due.AddMilliseconds(300));
     Check(sleeping.Tick(due.AddMilliseconds(500), [job]).Count == 0 &&
         new DailyClock(due.AddSeconds(-10)).Tick(due.AddSeconds(9), [job]).Count == 0, "resume and clock gap skip missed execution");
-    var dailyKey = Store.DailyKey(DateOnly.FromDateTime(due));
+    var evening = due.AddHours(6).AddMinutes(30);
+    var second = new DailyClock(evening.AddSeconds(-1)).Tick(evening, [job]).Single();
+    Check(second.Due == evening && second.Slot.MaxRunMinutes == 7 &&
+        DailyClock.Next(job, due, _ => false) == evening &&
+        DailyClock.Next(job, evening, _ => false) == due.AddDays(1), "second time slot and next-day rollover");
+    var legacyId = Guid.NewGuid();
+    store.Record(new RunRecord(legacyId, "Legacy", "daily-20261001", "每日", new DateTimeOffset(due), ""));
+    Check(store.HasDaily(legacyId, due) && !store.HasDaily(legacyId, evening), "legacy claim only covers its own time slot");
+    var slotEditor = new JobEditor(job);
+    slotEditor.Slots.Add(new("12:00", 0));
+    try { slotEditor.Value(); throw new Exception("duplicate time accepted"); }
+    catch (ArgumentException) { }
+    slotEditor.Slots[^1].TimeText = "08:15";
+    var edited = slotEditor.Value() with { Id = Guid.NewGuid() };
+    store.Save(edited);
+    Check(store.LoadJobs().Single(j => j.Id == edited.Id).Slots.SequenceEqual(
+        [new DailySlot(new(8, 15), 0), new(new(12, 0), 3), new(new(18, 30), 7)]), "independent slot limits round trip");
+    var dailyKey = Store.DailyKey(due);
     await engine.Run(job, false, true, dailyKey);
-    Check(store.HasDaily(job.Id, DateOnly.FromDateTime(due)), "daily claim recorded");
+    Check(store.HasDaily(job.Id, due) && !store.HasDaily(job.Id, evening) &&
+        DailyClock.Next(job, due.AddMinutes(-10), time => store.HasDaily(job.Id, time)) == evening,
+        "same-day slot is still eligible after first claim and a clock rollback");
     try { await engine.Run(job, false, true, dailyKey); throw new Exception("duplicate daily start accepted"); }
     catch (IOException) { Console.WriteLine("PASS duplicate daily claim refused"); }
     Check(store.Runs(job.Id).Count() == 4, "per-job history retained");
@@ -160,19 +184,20 @@ try
 
     var timedEditor = new JobEditor(job with { Id = Guid.NewGuid(), Name = "Timed copy",
         Destination = Path.Combine(root, "timed target"), WaitSeconds = 120, Retries = 1 });
-    timedEditor.MaxRunMinutes = 1;
+    timedEditor.MaxRunMinutes = 17;
+    timedEditor.Slots[0].Minutes = 1;
     store.Save(timedEditor.Value());
     var timedJob = store.LoadJobs().Single(j => j.Id == timedEditor.Original.Id);
-    Check(new JobEditor(timedJob).MaxRunMinutes == 1, "time limit round trips from editor through storage");
+    Check(new JobEditor(timedJob).MaxRunMinutes == 17 && timedJob.Slots[0].MaxRunMinutes == 1, "time limit round trips from editor through storage");
     var heldFile = Path.Combine(source, "blocked.txt");
     var timer = Stopwatch.StartNew();
-    var key = Store.DailyKey(DateOnly.FromDateTime(DateTime.Now));
+    var key = Store.DailyKey(DateTime.Today.Add(timedJob.Slots[0].Time.ToTimeSpan()));
     var log = store.Log(timedJob.Id, key);
     using (var held = new FileStream(heldFile, FileMode.CreateNew, FileAccess.Write, FileShare.None))
     {
         held.Write("locked until after timeout"u8);
         held.Flush();
-        var pending = engine.Run(timedJob, false, true, key);
+        var pending = engine.Run(timedJob, false, true, key, timedJob.Slots[0].MaxRunMinutes);
         string output = "";
         while (!pending.IsCompleted && timer.Elapsed < TimeSpan.FromSeconds(10))
         {
@@ -186,14 +211,18 @@ try
         Check(!pending.IsCompleted && engine.IsRunning(timedJob.Id) && output.Contains("blocked.txt", StringComparison.Ordinal),
             "locked filename is readable from the real Robocopy output while the process is waiting to retry");
         var timed = await pending.WaitAsync(TimeSpan.FromSeconds(85));
-        Check(timed.Result == "超时" && timed.Mode == "每日" && timed.ExitCode == null && timed.Ended != null &&
+        Check(timed.MaxRunMinutes == 1 && timed.Result == "超时" && timed.Mode == "每日" && timed.ExitCode == null && timed.Ended != null &&
             timer.Elapsed >= TimeSpan.FromSeconds(59) && !engine.IsRunning(timedJob.Id), "deadline ends a blocked scheduled copy");
         using var releasedLog = File.Open(log, FileMode.Open, FileAccess.Read, FileShare.None);
         Check(store.Runs(timedJob.Id).Single().Result == "超时" && timed.Notification == "Bark 已接收" &&
             messages.Last().Contains("超时"), "timeout is saved and routed to failure notifications");
     }
+    var trial = await engine.Run(timedJob, true, false, CopyEngine.ManualKey(), 0);
+    Check(trial.Result == "成功" && trial.MaxRunMinutes == 0 &&
+        store.LoadJobs().Single(j => j.Id == timedJob.Id).MaxRunMinutes == 17,
+        "one-off unlimited dry run leaves saved default intact");
     var retry = await engine.Run(timedJob, false, false, CopyEngine.ManualKey());
-    Check(retry.Result == "成功" && File.ReadAllText(Path.Combine(timedJob.Destination, "blocked.txt")) == "locked until after timeout",
+    Check(retry.MaxRunMinutes == 17 && retry.Result == "成功" && File.ReadAllText(Path.Combine(timedJob.Destination, "blocked.txt")) == "locked until after timeout",
         "task can run again after its timeout");
 
     var stoppedJob = timedJob with { Id = Guid.NewGuid(), Destination = Path.Combine(root, "stopped target"), MaxRunMinutes = 0, NotifySuccess = true };

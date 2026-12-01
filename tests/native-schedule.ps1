@@ -22,28 +22,11 @@ function Stop-Client {
     }
 }
 
-try {
-    [void][IO.Directory]::CreateDirectory($jobFolder)
-    [void][IO.Directory]::CreateDirectory($srcDir)
-    [IO.File]::WriteAllText((Join-Path $srcDir 'fixture.txt'), 'RoboRelay daily test')
-    $now = Get-Date
-    $due = $now.AddMinutes(1)
-    if ($now.Second -gt 45) { $due = $due.AddMinutes(1) }
-    $day = $due.ToString('yyyyMMdd')
-    $job = [ordered]@{
-        Id = [guid]::NewGuid(); Name = 'Daily fixture'; Source = $srcDir
-        Destination = $dstDir; Daily = $true; Time = $due.ToString('HH:mm:00')
-    }
-    $id = $job.Id.ToString('N')
-    $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $jobFolder "$id.json") -Encoding utf8
-    $job.Id = [guid]::NewGuid()
-    $job.Name = 'Missed fixture'
-    $job.Time = $now.AddMinutes(-2).ToString('HH:mm:00')
-    $job.Destination = $missedDir
-    $job | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $jobFolder ($job.Id.ToString('N') + '.json')) -Encoding utf8
-
-    $child = Start-Client
-    $summary = Join-Path $dataRoot "history\$id\daily-$day.json"
+function Wait-Slot {
+    param([datetime]$due, [int]$limit, [int]$expectedExit)
+    $key = 'daily-' + $due.ToString('yyyyMMdd-HHmm')
+    $summary = Join-Path $dataRoot "history\$id\$key.json"
+    $run = $null
     Write-Host "Waiting for real in-process daily trigger at $($due.ToString('HH:mm'))"
     $deadline = $due.AddSeconds(15)
     do {
@@ -51,17 +34,46 @@ try {
         if ($child.HasExited) { throw "Native client exited early: $($child.ExitCode)" }
         if (Test-Path -LiteralPath $summary) { $run = Get-Content -Raw -LiteralPath $summary | ConvertFrom-Json }
     } until ($run.Ended -or (Get-Date) -gt $deadline)
-    if ($run.ExitCode -ne 1 -or $run.Mode -ne '每日' -or !(Test-Path -LiteralPath (Join-Path $dstDir 'fixture.txt'))) {
+    if (!$run.Ended -or $run.ExitCode -ne $expectedExit -or $run.MaxRunMinutes -ne $limit -or $run.Mode -ne '每日' -or !(Test-Path -LiteralPath (Join-Path $dstDir 'fixture.txt'))) {
         $detail = if ($run) { $run | ConvertTo-Json -Compress } else { 'no execution record' }
         throw "Native daily execution failed: $detail. Window: $($child.MainWindowTitle)"
     }
+}
+
+try {
+    [void][IO.Directory]::CreateDirectory($jobFolder)
+    [void][IO.Directory]::CreateDirectory($srcDir)
+    [IO.File]::WriteAllText((Join-Path $srcDir 'fixture.txt'), 'RoboRelay daily test')
+    $now = Get-Date
+    $due = $now.AddMinutes(1)
+    if ($now.Second -gt 45) { $due = $due.AddMinutes(1) }
+    $second = $due.AddMinutes(1)
+    $job = [ordered]@{
+        Id = [guid]::NewGuid(); Name = 'Daily fixture'; Source = $srcDir
+        Destination = $dstDir; Daily = $true; MaxRunMinutes = 20
+        Slots = @(
+            @{ Time = $due.ToString('HH:mm:00'); MaxRunMinutes = 1 }
+            @{ Time = $second.ToString('HH:mm:00'); MaxRunMinutes = 4 }
+        )
+    }
+    $id = $job.Id.ToString('N')
+    $job | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $jobFolder "$id.json") -Encoding utf8
+    $job.Id = [guid]::NewGuid()
+    $job.Name = 'Missed fixture'
+    $job.Remove('Slots')
+    $job.Time = $now.AddMinutes(-2).ToString('HH:mm:00')
+    $job.Destination = $missedDir
+    $job | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $jobFolder ($job.Id.ToString('N') + '.json')) -Encoding utf8
+
+    $child = Start-Client
+    Wait-Slot $due 1 1
     if (Test-Path -LiteralPath $missedDir) { throw 'Missed job was replayed' }
     Stop-Client $child
     $child = Start-Client
-    Start-Sleep -Seconds 3
+    Wait-Slot $second 4 0
     $records = @(Get-ChildItem -LiteralPath (Join-Path $dataRoot 'history') -Filter '*.json' -Recurse)
-    if ($child.HasExited -or $records.Count -ne 1 -or (Test-Path -LiteralPath $missedDir)) { throw 'Restart replayed a job or failed' }
-    Write-Host 'PASS installed native GUI fired at the scheduled minute, skipped the missed task, and did not replay after restart'
+    if ($child.HasExited -or $records.Count -ne 2 -or (Test-Path -LiteralPath $missedDir)) { throw 'Restart replayed a job or failed' }
+    Write-Host 'PASS installed native GUI ran both slots with separate limits across a restart and skipped the missed task'
 }
 finally {
     Stop-Client $child

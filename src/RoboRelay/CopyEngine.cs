@@ -14,14 +14,15 @@ public sealed class CopyEngine(Store store)
     public bool TryStop(Guid id) => active.TryGetValue(id, out var run) && run.TryStop();
     public static string ManualKey() => Guid.NewGuid().ToString("N");
 
-    public async Task<RunRecord> Run(SyncJob job, bool dry, bool scheduled, string key)
+    public async Task<RunRecord> Run(SyncJob job, bool dry, bool scheduled, string key, int? maxRunMinutes = null)
     {
+        var limit = SyncJob.ValidateMinutes(maxRunMinutes ?? job.MaxRunMinutes);
         using var execution = new ActiveRun(key);
         if (!active.TryAdd(job.Id, execution)) throw new InvalidOperationException("该任务正在执行。");
         try
         {
             var run = new RunRecord(job.Id, job.Name, key, scheduled ? "每日" : dry ? "试运行" : "手动",
-                DateTimeOffset.Now, "");
+                DateTimeOffset.Now, "") { MaxRunMinutes = limit };
             ProcessStartInfo? command = null;
             try
             {
@@ -34,7 +35,7 @@ public sealed class CopyEngine(Store store)
             {
                 if (command != null)
                 {
-                    var code = await Execute(job, command, execution.Token);
+                    var code = await Execute(job, command, limit, execution.Token);
                     run = run with { ExitCode = code, Result = code is >= 0 and < 8 ? "成功" : "失败",
                         Detail = Describe(code) };
                 }
@@ -45,7 +46,7 @@ public sealed class CopyEngine(Store store)
             }
             catch (OperationCanceledException)
             {
-                run = run with { Result = "超时", Detail = $"达到最大执行时间 {job.MaxRunMinutes} 分钟，任务已终止。" };
+                run = run with { Result = "超时", Detail = $"达到最大执行时间 {limit} 分钟，任务已终止。" };
             }
             catch (Exception e) { run = run with { Result = "失败", Detail = e.Message }; }
             finally { execution.Complete(); }
@@ -73,12 +74,12 @@ public sealed class CopyEngine(Store store)
         finally { active.TryRemove(job.Id, out _); }
     }
 
-    private static async Task<int> Execute(SyncJob job, ProcessStartInfo command, CancellationToken stop)
+    private static async Task<int> Execute(SyncJob job, ProcessStartInfo command, int limit, CancellationToken stop)
     {
         CopyCommand.Validate(job);
         using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(stop);
-        if (job.MaxRunMinutes > 0)
-            cancellation.CancelAfter(TimeSpan.FromMinutes(job.MaxRunMinutes));
+        if (limit > 0)
+            cancellation.CancelAfter(TimeSpan.FromMinutes(limit));
         var token = cancellation.Token;
 
         // Network directory lookups may block. A late lookup cannot launch a copy after timeout.

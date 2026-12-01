@@ -103,8 +103,15 @@ public sealed class Store
     }
 
     internal RunRecord ReadRun(Guid id, string key) => Read(RunPath(id, key), AppJson.Default.RunRecord);
-    public static string DailyKey(DateOnly day) => $"daily-{day:yyyyMMdd}";
-    public bool HasDaily(Guid id, DateOnly day) => File.Exists(RunPath(id, DailyKey(day)));
+    public static string DailyKey(DateTime due) => FormattableString.Invariant($"daily-{due:yyyyMMdd-HHmm}");
+    public bool HasDaily(Guid id, DateTime due)
+    {
+        if (File.Exists(RunPath(id, DailyKey(due)))) return true;
+        var legacyKey = FormattableString.Invariant($"daily-{due:yyyyMMdd}");
+        if (!File.Exists(RunPath(id, legacyKey))) return false;
+        var started = ReadRun(id, legacyKey).Started;
+        return started.Hour == due.Hour && started.Minute == due.Minute;
+    }
     public void Record(RunRecord run, bool replace = true) =>
         Write(RunPath(run.JobId, run.Key), run, AppJson.Default.RunRecord, replace);
     public IEnumerable<RunRecord> Runs(Guid? id = null)

@@ -64,11 +64,10 @@ public partial class MainWindow : ArcWindow
     private void Tick(object? sender, EventArgs e)
     {
         var now = DateTime.Now;
-        foreach (var job in clock.Tick(now, jobs))
+        foreach (var (job, slot, due) in clock.Tick(now, jobs))
         {
-            var today = DateOnly.FromDateTime(now);
-            if (!engine.IsRunning(job.Id) && !store.HasDaily(job.Id, today))
-                _ = Execute(job, false, true, Store.DailyKey(today));
+            if (!engine.IsRunning(job.Id) && !store.HasDaily(job.Id, due))
+                _ = Execute(job, false, true, Store.DailyKey(due), slot.MaxRunMinutes);
         }
         UpdateSchedule();
         if (StopButton.IsVisible) StopButton.IsEnabled = engine.CanStop(editor.Original.Id);
@@ -83,7 +82,7 @@ public partial class MainWindow : ArcWindow
         editor.PropertyChanged += EditorChanged;
         dirty = false;
         Dry.IsChecked = false;
-        CopyOptions.IsExpanded = FilterOptions.IsExpanded = false;
+        ScheduleOptions.IsExpanded = CopyOptions.IsExpanded = FilterOptions.IsExpanded = false;
         history = false;
         outputRun = null;
         Heading.Text = job.Name.Length == 0 ? "新建同步任务" : job.Name;
@@ -122,7 +121,7 @@ public partial class MainWindow : ArcWindow
             var text = new StackPanel { Spacing = 2 };
             text.Children.Add(new TextBlock { Text = job.Name, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis });
             text.Children.Add(new TextBlock { Text = engine.IsRunning(job.Id) ? "执行中" :
-                job.Daily ? $"每日  {job.Time:HH:mm}" : "手动执行", Classes = { "note" } });
+                job.Daily && job.Slots.Length > 0 ? (job.Slots.Length == 1 ? $"每日  {job.Slots[0].Time:HH:mm}" : $"每日 {job.Slots.Length} 次") : "手动执行", Classes = { "note" } });
             var item = new ArcButton { Content = text, HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Left, Height = 56,
                 Variant = job.Id == editor.Original.Id ? ButtonVariant.Secondary : ButtonVariant.Ghost };
@@ -136,8 +135,8 @@ public partial class MainWindow : ArcWindow
         var job = jobs.Find(j => j.Id == editor.Original.Id);
         if (job?.Daily != true) { ScheduleLabel.Text = "单向复制  ·  手动执行"; return; }
         var now = DateTime.Now;
-        var next = DailyClock.Next(job, now, store.HasDaily(job.Id, DateOnly.FromDateTime(now)));
-        ScheduleLabel.Text = $"单向复制  ·  下次执行 {next:MM-dd HH:mm}";
+        var next = DailyClock.Next(job, now, due => store.HasDaily(job.Id, due));
+        ScheduleLabel.Text = next.HasValue ? $"单向复制  ·  下次执行 {next:MM-dd HH:mm}" : "尚未设置每日执行时间";
     }
 
     private void Present()
@@ -272,8 +271,9 @@ public partial class MainWindow : ArcWindow
         panel.Children.Add(new TextBlock { Text = $"{run.Started.LocalDateTime:yyyy-MM-dd  HH:mm:ss}     {run.Mode} · {run.Result}",
             FontWeight = FontWeight.SemiBold });
         var code = run.ExitCode is int c ? $"返回码 {c}   " : "";
+        var limit = run.MaxRunMinutes switch { null => "", 0 => "不限时", var minutes => $"时限 {minutes} 分钟" };
         var elapsed = run.Ended is { } end ? $"耗时 {(end - run.Started).TotalSeconds:0.#} 秒" : "";
-        panel.Children.Add(new TextBlock { Text = $"{code}{elapsed}   {run.Notification}".Trim(), Classes = { "note" } });
+        panel.Children.Add(new TextBlock { Text = $"{code}{elapsed}   {limit}   {run.Notification}".Trim(), Classes = { "note" } });
         if (run.Detail.Length > 0) panel.Children.Add(new TextBlock { Text = run.Detail, TextWrapping = TextWrapping.Wrap });
         panel.Children.Add(new SelectableTextBlock { Text = run.Command, Classes = { "note" }, TextWrapping = TextWrapping.Wrap });
         var log = store.Log(run.JobId, run.Key);
@@ -295,11 +295,11 @@ public partial class MainWindow : ArcWindow
         return job;
     }
 
-    private async Task Execute(SyncJob job, bool dry, bool scheduled, string key)
+    private async Task Execute(SyncJob job, bool dry, bool scheduled, string key, int maxRunMinutes)
     {
         try
         {
-            var pending = engine.Run(job, dry, scheduled, key);
+            var pending = engine.Run(job, dry, scheduled, key, maxRunMinutes);
             Status.Text = $"{job.Name} · {(dry ? "试运行" : "同步")}执行中…";
             RefreshSidebar();
             Present();
@@ -320,10 +320,34 @@ public partial class MainWindow : ArcWindow
     {
         try
         {
+            var dry = Dry.IsChecked == true;
+            var form = editor.Value();
+            var minutes = new NumberField { Label = "本次最大执行时间（分钟，0 为不限）",
+                Minimum = 0, Maximum = SyncJob.MaxRunMinutesLimit, Value = form.MaxRunMinutes };
+            object? result;
+            dialogOpen = true;
+            try
+            {
+                result = await Dialog.ShowAsync(this, dry ? "试运行" : "手动同步", minutes, "仅对本次执行生效。",
+                    new DialogAction("取消", false, ButtonVariant.Secondary),
+                    new DialogAction(dry ? "开始试运行" : "开始同步", true, ButtonVariant.Primary));
+            }
+            finally { dialogOpen = false; }
+            if (result is not true) return;
+            var limit = SyncJob.ValidateMinutes(minutes.Value);
+            if (engine.IsRunning(form.Id)) { Status.Text = "该任务正在执行。"; return; }
             var job = SaveForm();
-            await Execute(job, Dry.IsChecked == true, false, CopyEngine.ManualKey());
+            await Execute(job, dry, false, CopyEngine.ManualKey(), limit);
         }
         catch (Exception ex) { Status.Text = ex.Message; }
+    }
+
+    private void AddSlotClick(object? sender, RoutedEventArgs e) =>
+        editor.Slots.Add(new SlotEditor("", editor.MaxRunMinutes));
+
+    private void RemoveSlotClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is ArcButton { DataContext: SlotEditor slot }) editor.Slots.Remove(slot);
     }
 
     private void StopClick(object? sender, RoutedEventArgs e)

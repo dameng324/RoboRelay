@@ -1,30 +1,80 @@
+using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 
 namespace RoboRelay;
 
-public sealed partial class JobEditor(SyncJob job) : ObservableObject
+public sealed partial class SlotEditor(string time, decimal maxRunMinutes) : ObservableObject
 {
-    public SyncJob Original { get; } = job;
-    [ObservableProperty] private string name = job.Name;
-    [ObservableProperty] private string source = job.Source;
-    [ObservableProperty] private string destination = job.Destination;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool emptyDirectories = job.EmptyDirectories;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool restartable = job.Restartable;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool skipOlder = job.SkipOlder;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool fatTimes = job.FatTimes;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal threads = job.Threads;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal retries = job.Retries;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal waitSeconds = job.WaitSeconds;
-    [ObservableProperty] private decimal maxRunMinutes = job.MaxRunMinutes;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeFiles = job.ExcludeFiles;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeDirs = job.ExcludeDirs;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private string additionalArguments = job.AdditionalArguments;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noFileList = job.NoFileList;
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noDirectoryList = job.NoDirectoryList;
-    [ObservableProperty] private bool daily = job.Daily;
-    [ObservableProperty] private string time = job.Time.ToString("HH:mm", CultureInfo.InvariantCulture);
-    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool notifySuccess = job.NotifySuccess;
+    [ObservableProperty] private string timeText = time;
+    [ObservableProperty] private decimal minutes = maxRunMinutes;
+}
+
+public sealed partial class JobEditor : ObservableObject
+{
+    public SyncJob Original { get; }
+    [ObservableProperty] private string name;
+    [ObservableProperty] private string source;
+    [ObservableProperty] private string destination;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool emptyDirectories;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool restartable;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool skipOlder;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private bool fatTimes;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal threads;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal retries;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private decimal waitSeconds;
+    [ObservableProperty] private decimal maxRunMinutes;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeFiles;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private string excludeDirs;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(CopyOptionsSummary))] private string additionalArguments;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noFileList;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool noDirectoryList;
+    [ObservableProperty] private bool daily;
+    [ObservableProperty, NotifyPropertyChangedFor(nameof(FilterOptionsSummary))] private bool notifySuccess;
+
+    public ObservableCollection<SlotEditor> Slots { get; }
+
+    public string ScheduleSummary => !Daily ? "已关闭" : Slots.Count == 0 ? "请添加执行时间" :
+        string.Join(" · ", Slots.Select(slot => $"{slot.TimeText}（{(slot.Minutes == 0 ? "不限时" : $"{slot.Minutes} 分钟")}）"));
+
+    partial void OnDailyChanged(bool value) => OnPropertyChanged(nameof(ScheduleSummary));
+
+    public JobEditor(SyncJob job)
+    {
+        Original = job;
+        name = job.Name;
+        source = job.Source;
+        destination = job.Destination;
+        emptyDirectories = job.EmptyDirectories;
+        restartable = job.Restartable;
+        skipOlder = job.SkipOlder;
+        fatTimes = job.FatTimes;
+        threads = job.Threads;
+        retries = job.Retries;
+        waitSeconds = job.WaitSeconds;
+        maxRunMinutes = job.MaxRunMinutes;
+        excludeFiles = job.ExcludeFiles;
+        excludeDirs = job.ExcludeDirs;
+        additionalArguments = job.AdditionalArguments;
+        noFileList = job.NoFileList;
+        noDirectoryList = job.NoDirectoryList;
+        daily = job.Daily;
+        notifySuccess = job.NotifySuccess;
+        Slots = new(job.Slots.OrderBy(slot => slot.Time)
+            .Select(slot => new SlotEditor(slot.Time.ToString("HH:mm", CultureInfo.InvariantCulture), slot.MaxRunMinutes)));
+        foreach (var slot in Slots) slot.PropertyChanged += SlotChanged;
+        Slots.CollectionChanged += (_, change) =>
+        {
+            if (change.OldItems != null)
+                foreach (SlotEditor slot in change.OldItems) slot.PropertyChanged -= SlotChanged;
+            if (change.NewItems != null)
+                foreach (SlotEditor slot in change.NewItems) slot.PropertyChanged += SlotChanged;
+            OnPropertyChanged(nameof(ScheduleSummary));
+        };
+    }
+
+    private void SlotChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs args) =>
+        OnPropertyChanged(nameof(ScheduleSummary));
 
     public string CopyOptionsSummary => string.Join(" · ", new[]
     {
@@ -48,20 +98,25 @@ public sealed partial class JobEditor(SyncJob job) : ObservableObject
 
     public SyncJob Value()
     {
-        if (!TimeOnly.TryParseExact(Time, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+        var slots = new List<DailySlot>();
+        foreach (var row in Slots)
         {
-            if (Daily) throw new ArgumentException("每日执行时间请输入 24 小时制 HH:mm，例如 22:30。");
-            parsed = Original.Time;
+            if (!TimeOnly.TryParseExact(row.TimeText, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out var time))
+                throw new ArgumentException("每日执行时间请输入 24 小时制 HH:mm，例如 22:30。");
+            if (slots.Any(slot => slot.Time == time))
+                throw new ArgumentException($"每日执行时间 {row.TimeText} 重复。");
+            slots.Add(new(time, SyncJob.ValidateMinutes(row.Minutes)));
         }
+        if (Daily && slots.Count == 0) throw new ArgumentException("请至少添加一个每日执行时间。");
         return CopyCommand.Validate(Original with
         {
             Name = Name ?? "", Source = Source ?? "", Destination = Destination ?? "",
             EmptyDirectories = EmptyDirectories, Restartable = Restartable,
             SkipOlder = SkipOlder, FatTimes = FatTimes, Threads = (int)Threads, Retries = (int)Retries,
-            WaitSeconds = (int)WaitSeconds, MaxRunMinutes = (int)MaxRunMinutes,
+            WaitSeconds = (int)WaitSeconds, MaxRunMinutes = SyncJob.ValidateMinutes(MaxRunMinutes),
             ExcludeFiles = ExcludeFiles ?? "", ExcludeDirs = ExcludeDirs ?? "",
             AdditionalArguments = AdditionalArguments ?? "", NoFileList = NoFileList, NoDirectoryList = NoDirectoryList,
-            Daily = Daily, Time = parsed, NotifySuccess = NotifySuccess
+            Daily = Daily, Slots = slots.OrderBy(slot => slot.Time).ToArray(), NotifySuccess = NotifySuccess
         });
     }
 }
