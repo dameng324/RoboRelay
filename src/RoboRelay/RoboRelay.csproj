@@ -7,16 +7,17 @@
     <UseOptimizedPublish>false</UseOptimizedPublish>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AwAUIUseDesktop>true</AwAUIUseDesktop>
+    <AwAUIUseMarkup>true</AwAUIUseMarkup>
     <Version>0.1.5</Version>
     <Product>RoboRelay</Product>
     <ApplicationIcon>Assets\RoboRelay.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <AvaloniaResource Include="Assets/**" />
-    <PackageReference Include="Avalonia.Desktop" Version="12.2.0" />
-    <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.0" />
-    <PackageReference Include="TKCode.Arc" Version="1.3.3-preview.2" />
+    <PackageReference Include="AwAUI.Desktop.Windows" Version="0.3.7" />
+    <PackageReference Include="AwAUI.Controls" Version="0.3.7" />
+    <PackageReference Include="AwAUI.Themes.Fluent" Version="0.3.7" />
+    <PackageReference Include="AwAUI.Markup" Version="0.3.7" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.1" />
   </ItemGroup>
