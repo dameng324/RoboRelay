@@ -26,9 +26,6 @@ AppMutex=Local\RoboRelay.Desktop
 CloseApplications=no
 [Files]
 Source: "..\artifacts\publish\RoboRelay.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\artifacts\publish\av_libglesv2.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\artifacts\publish\libHarfBuzzSharp.dll"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\artifacts\publish\libSkiaSharp.dll"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\RoboRelay"; Filename: "{app}\RoboRelay.exe"

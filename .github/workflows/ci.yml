@@ -36,5 +36,5 @@ jobs:
       - name: Test against Robocopy
         run: dotnet run --project tests -c Release
 
-      - name: Build NativeAOT application
-        run: dotnet publish src/RoboRelay/RoboRelay.csproj -c Release -r win-x64 -p:PublishAot=true -o artifacts/ci-publish
+      - name: Build and verify installer
+        run: ./scripts/package.ps1
