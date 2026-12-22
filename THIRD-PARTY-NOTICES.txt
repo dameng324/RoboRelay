@@ -1,6 +1,10 @@
-AwAUI 0.3.7 (MIT)
+AwAUI 0.3.7, AwAUI.Shadcn 0.3.7, and AwAUI.Icons.Lucide 0.3.7 (MIT / ISC)
 Copyright (c) 2026 AwAUI
 https://github.com/AwAUI/AwAUI
+
+Button, Card, Dialog, Input, Label, Badge, Checkbox, Switch, Separator and theme styles in AwAUI.Shadcn are adapted from shadcn/ui (New York v4, https://github.com/shadcn-ui/ui, MIT License, Copyright (c) 2023 shadcn).
+The bundled stylesheet also includes output from Tailwind CSS (MIT License, Copyright (c) Tailwind Labs, Inc.) and tw-animate-css (MIT License, Copyright (c) 2025 Wombosvideo).
+Lucide icons in AwAUI.Icons.Lucide are sourced from Lucide (https://github.com/lucide-icons/lucide, ISC License; Feather-derived icons MIT License).
 
 CommunityToolkit.Mvvm 8.4.2 (MIT)
 Copyright (c) .NET Foundation and Contributors

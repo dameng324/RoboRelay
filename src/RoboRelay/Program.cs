@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Desktop;
 using AwAUI.Platform;
+using AwAUI.Shadcn;
 using AwAUI.UI;
 
 namespace RoboRelay;
@@ -36,7 +37,7 @@ internal static class Program
             {
                 Storage = new Store(root);
                 Storage.Recover();
-                return AwAppBuilder.Create().Run<RoboRelayApplication>(args);
+                return AwAppBuilder.Create().UseShadcnTheme().Run<RoboRelayApplication>(args);
             }
         }
         catch (Exception e)
@@ -58,7 +59,9 @@ internal sealed class RoboRelayApplication : Application
         var window = new Window(new WindowOptions
         {
             Title = "RoboRelay",
-            Size = new Size(1080, 820),
+            Size = new Size(1180, 840),
+            Decorations = WindowDecorations.ExtendClientArea,
+            CornerPreference = WindowCornerPreference.Round,
         }) { Content = page };
         page.AttachWindow(window);
         desktop.MainWindow = window;

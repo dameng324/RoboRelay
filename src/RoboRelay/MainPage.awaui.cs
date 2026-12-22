@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using AwAUI.Platform;
+using AwAUI.Shadcn;
 using AwAUI.UI;
 
 namespace RoboRelay;
@@ -25,9 +26,12 @@ public partial class MainPage
     private readonly Store store;
     private readonly CopyEngine engine;
     private readonly List<SyncJob> jobs;
+    private readonly Dictionary<Guid, RunRecord?> latestRuns = [];
+    private readonly Dictionary<Guid, int> runCounts = [];
     private readonly DailyClock clock = new(DateTime.Now);
     private readonly Timer timer;
     private readonly Stack<long> _logPrevious = [];
+    private readonly ToastStore _toasts = new();
     private JobEditor editor = null!;
     private Window? window;
     private bool dirty, closingApproved, disposed;
@@ -45,7 +49,11 @@ public partial class MainPage
     private IReadOnlyList<RunRecord> _historyRuns = [];
 
     private readonly State<int> _revision = new(0);
+    private readonly State<bool> _dark = new(false);
+    private readonly State<string> _search = new("");
     private readonly State<string> _view = new("edit");
+    private readonly State<string> _activeTab = new("schedule");
+    private readonly State<string> _historyFilter = new("all");
     private readonly State<string> _heading = new("新建同步任务");
     private readonly State<string> _schedule = new("单向复制 · 手动执行");
     private readonly State<string> _status = new("");
@@ -55,9 +63,8 @@ public partial class MainPage
     private readonly State<bool> _canStop = new(false);
     private readonly State<bool> _dry = new(false);
     private readonly State<bool> _awake = new(false);
-    private readonly State<bool> _scheduleExpanded = new(false);
-    private readonly State<bool> _copyOptionsExpanded = new(false);
-    private readonly State<bool> _filterOptionsExpanded = new(false);
+    private readonly State<bool> _autoStart = new(false);
+    private readonly State<bool> _isMaximized = new(false);
     private readonly State<string> _modal = new("");
     private readonly State<string> _modalTitle = new("");
     private readonly State<string> _modalMessage = new("");
@@ -66,6 +73,7 @@ public partial class MainPage
     private readonly State<decimal> _runMinutes = new(0);
     private readonly State<string> _barkEndpoint = new("");
     private readonly State<string> _settingsFeedback = new("");
+    private readonly State<string> _updateFeedback = new("");
     private readonly State<string> _updateButton = new("检查更新");
     private readonly State<bool> _settingsBusy = new(false);
     private readonly State<string> _outputStatus = new("");
@@ -76,12 +84,20 @@ public partial class MainPage
     private readonly State<RunRecord?> _outputRun = new((RunRecord?)null);
     private readonly State<RunRecord?> _selectedLog = new((RunRecord?)null);
 
+    private string ShellClass => _dark.Value ? "app-shell is-dark" : "app-shell";
+    private bool ShowCustomWindowControls => true;
+    private string MaxIconClass => _isMaximized.Value ? "max-icon is-max" : "max-icon";
+
     public MainPage(Store store)
     {
         this.store = store;
         engine = new CopyEngine(store);
         jobs = store.LoadJobs();
-        LoadEditor(jobs.FirstOrDefault() ?? new SyncJob());
+        _dark.Value = store.Settings.DarkMode;
+        try { _autoStart.Value = WindowsSystem.IsAutoStartEnabled(); }
+        catch (Exception) { _autoStart.Value = false; }
+        RefreshAllRunCaches();
+        LoadEditor(jobs.FirstOrDefault(j => j.Daily) ?? jobs.FirstOrDefault() ?? new SyncJob());
         try
         {
             _awake.Value = store.Settings.KeepAwake;
@@ -106,16 +122,62 @@ public partial class MainPage
     public void AttachWindow(Window target)
     {
         window = target;
-        target.MinWidth = 780;
-        target.MinHeight = 580;
+        target.MinWidth = 860;
+        target.MinHeight = 620;
+        target.NonClientHitTest = point =>
+        {
+            if (point.Y < 36 && point.X < target.ClientSize.Width - 140)
+                return WindowHitTestKind.Caption;
+            return WindowHitTestKind.Client;
+        };
+        ApplyTheme();
         target.Opened += _ =>
         {
+            ApplyTheme();
+            _isMaximized.Value = target.IsMaximized;
             clock.PowerChanged(false, DateTime.Now);
             timer.Change(500, 500);
             AttachPowerMessageHook(target);
         };
         target.ClosingRequested += WindowClosing;
         target.Closed += _ => Dispose();
+    }
+
+    private void ApplyTheme()
+    {
+        if (window is not null)
+            window.Theme = _dark.Value ? WindowTheme.Dark : WindowTheme.Light;
+        if (Root is { } root)
+            ShadcnTheme.Apply(root, _dark.Value, ShadcnBaseColor.Slate, ShadcnAccentColor.Blue, ShadcnRadius.Default);
+    }
+
+    private void TitleBarPointerDown(PointerEvent e)
+    {
+        if (window is not null && e.Button == PointerButtons.Left && e.Position.X < window.ClientSize.Width - 140)
+            window.BeginDragMove();
+    }
+
+    private void MinimizeClick() => window?.Minimize();
+
+    private void ToggleMaximizeClick()
+    {
+        if (window is null) return;
+        window.ToggleMaximize();
+        _isMaximized.Value = window.IsMaximized;
+        _revision.Value++;
+    }
+
+    private void CloseClick() => window?.Close();
+
+    private void ToggleTheme() => SetDarkMode(!_dark.Value);
+
+    private void SetDarkMode(bool value)
+    {
+        _dark.Value = value;
+        try { store.SaveSettings(store.Settings with { DarkMode = value }); }
+        catch (Exception) { /* theme still toggles for current session */ }
+        ApplyTheme();
+        _revision.Value++;
     }
 
     private void AttachPowerMessageHook(Window target)
@@ -127,7 +189,7 @@ public partial class MainPage
         if (SetWindowSubclass(powerHwnd, PowerMessageHandler, PowerSubclassId, referenceData)) return;
         powerTarget.Free();
         powerHwnd = IntPtr.Zero;
-        _status.Value = $"无法监听 Windows 睡眠事件。{new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()).Message}";
+        _status.Value = $"无法监听 Windows 睡眠事件。{new Win32Exception(Marshal.GetLastWin32Error()).Message}";
     }
 
     private static IntPtr HandlePowerMessage(IntPtr hwnd, uint message, UIntPtr wParam, IntPtr lParam,
@@ -152,25 +214,172 @@ public partial class MainPage
         WindowsSystem.KeepAwake(false);
     }
 
-    private string JobClass(SyncJob job) =>
-        job.Id == editor.Original.Id ? "job-button selected" : "job-button";
+    private void RefreshAllRunCaches()
+    {
+        latestRuns.Clear();
+        runCounts.Clear();
+        foreach (var job in jobs) RefreshRunCache(job.Id);
+    }
 
-    private string JobSubtitle(SyncJob job) => engine.IsRunning(job.Id) ? "执行中" :
+    private void RefreshRunCache(Guid jobId)
+    {
+        try
+        {
+            var list = store.Runs(jobId).ToList();
+            runCounts[jobId] = list.Count;
+            latestRuns[jobId] = list.FirstOrDefault();
+        }
+        catch (Exception)
+        {
+            runCounts[jobId] = 0;
+            latestRuns[jobId] = null;
+        }
+    }
+
+    private RunRecord? GetLatestRun(Guid jobId) => latestRuns.GetValueOrDefault(jobId);
+    private int JobHistoryCount(Guid jobId) => runCounts.GetValueOrDefault(jobId);
+    private bool IsSavedJob(Guid jobId) => jobs.Any(j => j.Id == jobId);
+
+    private List<SyncJob> FilteredJobs()
+    {
+        var query = _search.Value.Trim();
+        var ordered = jobs.OrderBy(j => j.Name);
+        if (query.Length == 0) return ordered.ToList();
+        return ordered.Where(j =>
+            j.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || j.Source.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || j.Destination.Contains(query, StringComparison.OrdinalIgnoreCase)).ToList();
+    }
+
+    private string JobClass(SyncJob job) =>
+        job.Id == editor.Original.Id ? "job-item-card selected" : "job-item-card";
+
+    private string JobDotClass(SyncJob job)
+    {
+        if (engine.IsRunning(job.Id)) return "job-dot dot-info";
+        return GetLatestRun(job.Id)?.Result switch
+        {
+            "成功" => "job-dot dot-success",
+            "失败" => "job-dot dot-danger",
+            "超时" => "job-dot dot-warning",
+            "执行中" => "job-dot dot-info",
+            _ => "job-dot dot-idle"
+        };
+    }
+
+    private string? JobStatusBadge(SyncJob job)
+    {
+        if (engine.IsRunning(job.Id)) return "执行中";
+        return GetLatestRun(job.Id)?.Result switch
+        {
+            "失败" => "失败",
+            "超时" => "超时",
+            _ => null
+        };
+    }
+
+    private string JobBadgeClass(SyncJob job)
+    {
+        if (engine.IsRunning(job.Id)) return "job-badge info";
+        return GetLatestRun(job.Id)?.Result switch
+        {
+            "失败" => "job-badge danger",
+            "超时" => "job-badge warning",
+            "成功" => "job-badge success",
+            _ => "job-badge"
+        };
+    }
+
+    private string JobSubtitle(SyncJob job) => engine.IsRunning(job.Id) ? "正在同步…" :
         job.Daily && job.Slots.Length > 0
-            ? job.Slots.Length == 1 ? $"每日  {job.Slots[0].Time:HH:mm}" : $"每日 {job.Slots.Length} 次"
+            ? job.Slots.Length == 1 ? $"每日 {job.Slots[0].Time:HH:mm}" : $"每日 {job.Slots.Length} 次"
             : "手动执行";
+
+    private string? JobLastRunText(SyncJob job)
+    {
+        if (engine.IsRunning(job.Id)) return null;
+        if (GetLatestRun(job.Id) is not { } run) return null;
+        return run.Started.LocalDateTime.ToString("MM-dd HH:mm");
+    }
+
+    private string SchedulePillClass()
+    {
+        var job = jobs.Find(j => j.Id == editor.Original.Id);
+        return job?.Daily == true ? "pill pill-info" : "pill pill-muted";
+    }
+
+    private string ResultPillClass(string result) => result switch
+    {
+        "成功" => "pill pill-success",
+        "失败" => "pill pill-danger",
+        "超时" => "pill pill-warning",
+        "执行中" => "pill pill-info",
+        _ => "pill pill-muted"
+    };
+
+    private string PreviewBoxClass() =>
+        _canPreview.Value || _busy.Value ? "command-preview" : "command-preview preview-error";
+
+    private string StatusClass()
+    {
+        var text = _status.Value;
+        if (text.Contains("失败") || text.Contains("错误") || text.Contains("超时") || text.Contains("无法") || text.Contains("请输入"))
+            return "status-text error";
+        if (text.Contains("执行中") || text.Contains("等待"))
+            return "status-text running";
+        if (text.Contains("成功") || text.Contains("已保存") || text.Contains("已复制"))
+            return "status-text ok";
+        return "status-text";
+    }
+
+    private static string CompactPath(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return "未设置";
+        return path.Length <= 34 ? path : "…" + path[^33..];
+    }
+
+    private string StatScheduleValue()
+    {
+        var job = jobs.Find(j => j.Id == editor.Original.Id);
+        if (job?.Daily != true) return "手动触发";
+        var next = DailyClock.Next(job, DateTime.Now, due => store.HasDaily(job.Id, due));
+        return next.HasValue ? next.Value.ToString("MM-dd HH:mm") : "未设时间";
+    }
+
+    private string StatScheduleHint()
+    {
+        var job = jobs.Find(j => j.Id == editor.Original.Id);
+        if (job?.Daily != true) return "随时在底部点击执行或试运行";
+        return job.Slots.Length == 1 ? "每日定时执行 1 次" : $"每日定时执行 {job.Slots.Length} 次";
+    }
+
+    private string StatLatestHint()
+    {
+        if (GetLatestRun(editor.Original.Id) is not { } run) return "还没有运行过此任务";
+        var time = run.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
+        return run.Detail.Length > 0 ? $"{time} · {run.Detail}" : time;
+    }
+
+    private int HistoryCount(string result) => _historyRuns.Count(r => r.Result == result);
+    private int FailedHistoryCount() => _historyRuns.Count(r => r.Result is "失败" or "超时" or "中断");
+    private int DryHistoryCount() => _historyRuns.Count(r => r.Mode == "试运行");
+
+    private List<RunRecord> FilteredHistory() => _historyFilter.Value switch
+    {
+        "success" => _historyRuns.Where(r => r.Result == "成功").ToList(),
+        "failed" => _historyRuns.Where(r => r.Result is "失败" or "超时" or "中断").ToList(),
+        "dry" => _historyRuns.Where(r => r.Mode == "试运行").ToList(),
+        _ => _historyRuns.ToList()
+    };
 
     private string HistorySummary(RunRecord run)
     {
-        var code = run.ExitCode is int c ? $"返回码 {c}　" : "";
-        var limit = run.MaxRunMinutes switch
-        {
-            null => "",
-            0 => "不限时",
-            var minutes => $"时限 {minutes} 分钟"
-        };
-        var elapsed = run.Ended is { } end ? $"耗时 {(end - run.Started).TotalSeconds:0.#} 秒" : "";
-        return $"{code}{elapsed}　{limit}　{run.Notification}".Trim();
+        var parts = new List<string>();
+        if (run.ExitCode is int c) parts.Add($"返回码 {c}");
+        if (run.Ended is { } end) parts.Add($"耗时 {(end - run.Started).TotalSeconds:0.#} 秒");
+        if (run.MaxRunMinutes is int m) parts.Add(m == 0 ? "不限时" : $"时限 {m} 分钟");
+        if (run.Notification.Length > 0) parts.Add(run.Notification);
+        return string.Join(" · ", parts);
     }
 
     private void Tick()
@@ -186,6 +395,11 @@ public partial class MainPage
         UpdateSchedule();
         _busy.Value = engine.IsRunning(editor.Original.Id);
         _canStop.Value = engine.CanStop(editor.Original.Id);
+        if (window is not null && _isMaximized.Value != window.IsMaximized)
+        {
+            _isMaximized.Value = window.IsMaximized;
+            _revision.Value++;
+        }
         var runningSignature = string.Join(",", jobs.Where(job => engine.IsRunning(job.Id))
             .Select(job => job.Id).Order());
         if (runningSignature != _runningSignature)
@@ -203,8 +417,9 @@ public partial class MainPage
         editor.PropertyChanged += EditorChanged;
         dirty = false;
         _dry.Value = false;
-        _scheduleExpanded.Value = _copyOptionsExpanded.Value = _filterOptionsExpanded.Value = false;
         _view.Value = "edit";
+        _activeTab.Value = "schedule";
+        _historyFilter.Value = "all";
         _outputRun.Value = null;
         _selectedLog.Value = null;
         _historyRuns = [];
@@ -260,6 +475,7 @@ public partial class MainPage
         store.Save(job);
         jobs.RemoveAll(existing => existing.Id == job.Id);
         jobs.Add(job);
+        RefreshRunCache(job.Id);
         dirty = false;
         _heading.Value = job.Name;
         UpdateSchedule();
@@ -274,14 +490,27 @@ public partial class MainPage
         {
             var pending = engine.Run(job, dry, scheduled, key, maxRunMinutes);
             _status.Value = $"{job.Name} · {(dry ? "试运行" : "同步")}执行中…";
+            _toasts.Info("任务已启动", $"{job.Name}（{(dry ? "试运行 /L" : scheduled ? "每日执行" : "手动同步")}）");
+            RefreshRunCache(job.Id);
             RefreshHistory(job.Id);
             _revision.Value++;
             var result = await pending;
             _status.Value = $"{job.Name} · {result.Mode}{result.Result}  {result.Detail}  {result.Notification}";
+            if (result.Result == "成功")
+                _toasts.Success($"{job.Name} · {result.Result}", result.Detail);
+            else if (result.Result is "失败" or "超时")
+                _toasts.Error($"{job.Name} · {result.Result}", result.Detail);
+            else
+                _toasts.Warning($"{job.Name} · {result.Result}", result.Detail);
         }
-        catch (Exception e) { _status.Value = e.Message; }
+        catch (Exception e)
+        {
+            _status.Value = e.Message;
+            _toasts.Error("执行失败", e.Message);
+        }
         finally
         {
+            RefreshRunCache(job.Id);
             RefreshHistory(job.Id);
             UpdateSchedule();
             Preview();
@@ -329,6 +558,10 @@ public partial class MainPage
         confirmIsDiscard = false;
     }
 
+    private void OnConfirmOpenChanged(bool open) { if (!open) CancelModal(); }
+    private void OnRunOpenChanged(bool open) { if (!open) CancelModal(); }
+    private void OnSettingsOpenChanged(bool open) { if (!open) CloseSettings(); }
+
     private async void ConfirmModal()
     {
         _modal.Value = "";
@@ -346,6 +579,7 @@ public partial class MainPage
         {
             args.Cancel = true;
             _status.Value = "任务正在执行，可以最小化窗口，完成后即可退出。";
+            _toasts.Warning("仍有任务运行中", "请等待当前同步完成或手动停止后再退出。");
             _revision.Value++;
             return;
         }
@@ -371,34 +605,37 @@ public partial class MainPage
             () => { LoadEditor(job); return Task.CompletedTask; });
     }
 
-    private void HistoryClick()
+    private void ShowEditView()
     {
         _outputRun.Value = null;
         _selectedLog.Value = null;
-        if (_view.Value == "history")
-        {
-            _view.Value = "edit";
-        }
-        else
-        {
-            _historyRuns = store.Runs(editor.Original.Id).ToList();
-            _view.Value = "history";
-        }
+        _view.Value = "edit";
+        _revision.Value++;
+    }
+
+    private void ShowHistoryView()
+    {
+        _outputRun.Value = null;
+        _selectedLog.Value = null;
+        _historyRuns = store.Runs(editor.Original.Id).ToList();
+        _view.Value = "history";
         _revision.Value++;
     }
 
     private void LiveClick()
     {
-        if (_outputRun.Value is not null)
+        if (_view.Value == "live" && _outputRun.Value is not null)
         {
-            _outputRun.Value = null;
-            _view.Value = "edit";
-            _revision.Value++;
+            ShowEditView();
             return;
         }
 
         var id = editor.Original.Id;
-        if (engine.ActiveRunKey(id) is not { } key) return;
+        if (engine.ActiveRunKey(id) is not { } key)
+        {
+            if (_outputRun.Value is not null) { _view.Value = "live"; _revision.Value++; }
+            return;
+        }
         try
         {
             var run = store.ReadRun(id, key);
@@ -439,6 +676,7 @@ public partial class MainPage
             _outputText.Value = tail.Text.Length != 0 ? tail.Text : run.Ended == null
                 ? "等待 Robocopy 输出…" : "本次执行没有 Robocopy 日志输出。";
             outputSettled = run.Ended != null;
+            _revision.Value++;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
@@ -456,6 +694,14 @@ public partial class MainPage
         _logCurrentOffset = 0;
         _logPath = store.Log(run.JobId, run.Key);
         _ = LoadLogPage(0, false);
+    }
+
+    private void CloseHistoryLog()
+    {
+        _selectedLog.Value = null;
+        _logPath = null;
+        _logText.Value = "";
+        _revision.Value++;
     }
 
     private async Task LoadLogPage(long offset, bool forward)
@@ -496,8 +742,17 @@ public partial class MainPage
 
     private void SaveClick()
     {
-        try { SaveForm(); _status.Value = "任务已保存"; }
-        catch (Exception e) { _status.Value = e.Message; }
+        try
+        {
+            var job = SaveForm();
+            _status.Value = "任务已保存";
+            _toasts.Success("已保存", job.Name);
+        }
+        catch (Exception e)
+        {
+            _status.Value = e.Message;
+            _toasts.Error("保存失败", e.Message);
+        }
         _revision.Value++;
     }
 
@@ -509,7 +764,11 @@ public partial class MainPage
             _runMinutes.Value = form.MaxRunMinutes;
             _modal.Value = "run";
         }
-        catch (Exception e) { _status.Value = e.Message; }
+        catch (Exception e)
+        {
+            _status.Value = e.Message;
+            _toasts.Error("无法启动", e.Message);
+        }
         _revision.Value++;
     }
 
@@ -576,9 +835,13 @@ public partial class MainPage
     {
         try
         {
+            var name = jobs.Find(j => j.Id == id)?.Name ?? "任务";
             store.Delete(id);
             jobs.RemoveAll(j => j.Id == id);
-            LoadEditor(jobs.FirstOrDefault() ?? new SyncJob());
+            latestRuns.Remove(id);
+            runCounts.Remove(id);
+            LoadEditor(jobs.FirstOrDefault(j => j.Daily) ?? jobs.FirstOrDefault() ?? new SyncJob());
+            _toasts.Info("已删除任务", name);
         }
         catch (Exception e) { _status.Value = e.Message; }
         return Task.CompletedTask;
@@ -594,6 +857,7 @@ public partial class MainPage
             _status.Value = value
                 ? "已请求 Windows 保持系统唤醒，屏幕仍可关闭。"
                 : "已恢复系统默认睡眠策略。";
+            _toasts.Info(value ? "保持唤醒已开启" : "保持唤醒已关闭", value ? "屏幕仍可正常关闭。" : "已恢复系统默认睡眠策略。");
         }
         catch (Exception e)
         {
@@ -605,9 +869,35 @@ public partial class MainPage
         _revision.Value++;
     }
 
+    private void AutoStartChanged(bool value)
+    {
+        try
+        {
+            WindowsSystem.SetAutoStart(value);
+            _autoStart.Value = value;
+            _status.Value = value ? "已开启开机自动启动。" : "已关闭开机自动启动。";
+            _toasts.Info(value ? "开机自启已开启" : "开机自启已关闭", value ? "登录 Windows 后将自动启动 RoboRelay。" : "已从当前用户启动项移除。");
+        }
+        catch (Exception e)
+        {
+            _autoStart.Value = WindowsSystem.IsAutoStartEnabled();
+            _status.Value = $"无法更改开机自启设置。{e.Message}";
+            _toasts.Error("开机自启设置失败", e.Message);
+        }
+        _revision.Value++;
+    }
+
     private void SettingsClick()
     {
+        try { _autoStart.Value = WindowsSystem.IsAutoStartEnabled(); }
+        catch (Exception) { /* keep last known value */ }
         _modal.Value = "settings";
+        _revision.Value++;
+    }
+
+    private void UpdatesClick()
+    {
+        _modal.Value = "update";
         _revision.Value++;
     }
 
@@ -623,6 +913,7 @@ public partial class MainPage
         {
             store.SaveSettings(store.Settings with { ProtectedBarkUrl = Bark.Protect(_barkEndpoint.Value) });
             _settingsFeedback.Value = "已保存通知设置";
+            _toasts.Success("通知设置已保存", "失败或超时时将推送 Bark 通知。");
         }
         catch (Exception e) { _settingsFeedback.Value = e.Message; }
         _revision.Value++;
@@ -637,6 +928,7 @@ public partial class MainPage
             if (value.Length == 0) throw new ArgumentException("请先输入 Bark 设备地址。");
             await Bark.Send(value, "RoboRelay", "测试通知");
             _settingsFeedback.Value = "Bark 已接收测试通知";
+            _toasts.Success("测试通知已发送", "请查收 Bark 设备推送。");
         }
         catch (ArgumentException e) { _settingsFeedback.Value = e.Message; }
         catch (Exception) { _settingsFeedback.Value = "测试通知发送失败，请检查设备地址和网络。"; }
@@ -650,23 +942,23 @@ public partial class MainPage
         {
             if (availableUpdate is null)
             {
-                _settingsFeedback.Value = "正在检查 GitHub Releases…";
+                _updateFeedback.Value = "正在检查 GitHub Releases…";
                 availableUpdate = await Updater.Check();
-                _settingsFeedback.Value = availableUpdate is null ? "当前已是最新版本。"
+                _updateFeedback.Value = availableUpdate is null ? "当前已是最新版本。"
                     : $"发现新版本 {availableUpdate.Version}，安装包 {availableUpdate.Bytes / 1048576d:0.0} MiB。";
                 if (availableUpdate is not null) _updateButton.Value = "下载并安装更新";
             }
             else
             {
                 settingsDownloading = true;
-                _settingsFeedback.Value = "正在下载安装包并校验 SHA-256…";
+                _updateFeedback.Value = "正在下载安装包并校验 SHA-256…";
                 var file = await Updater.Download(availableUpdate, Path.Combine(store.Root, "updates"));
                 settingsDownloading = false;
                 RequestDiscard("放弃未保存的修改？", "安装更新前需要放弃当前任务表单中的修改。", "放弃修改",
                     () => InstallUpdate(file));
             }
         }
-        catch (Exception e) { _settingsFeedback.Value = $"更新失败。{e.Message}"; }
+        catch (Exception e) { _updateFeedback.Value = $"更新失败。{e.Message}"; }
         finally
         {
             settingsDownloading = false;
@@ -691,7 +983,7 @@ public partial class MainPage
     private async void OpenDataDirectory()
     {
         try { await Platform.Launcher.RevealAsync(store.Root); }
-        catch (Exception e) { _settingsFeedback.Value = e.Message; }
+        catch (Exception e) { _updateFeedback.Value = e.Message; }
         _revision.Value++;
     }
 
@@ -702,42 +994,70 @@ public partial class MainPage
             var job = editor.Value();
             await Platform.Clipboard.SetTextAsync(CopyCommand.Display(CopyCommand.Build(job, _dry.Value, null)));
             _status.Value = "命令已复制";
+            _toasts.Success("已复制命令", "可直接粘贴到终端执行预览。");
         }
         catch (Exception e) { _status.Value = $"无法复制命令。{e.Message}"; }
         _revision.Value++;
     }
 
-    private void DryChanged(bool? value)
+    private void DryChanged(bool value)
     {
-        _dry.Value = value == true;
+        _dry.Value = value;
         Preview();
         _revision.Value++;
     }
 
-    private void AddSlot() => editor.Slots.Add(new SlotEditor("", editor.MaxRunMinutes));
+    private static decimal ParseClampedDecimal(string value, decimal min, decimal max, decimal fallback)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return min;
+        if (decimal.TryParse(value.Trim(), out var parsed))
+            return Math.Clamp(Math.Truncate(parsed), min, max);
+        return fallback;
+    }
+
+    private void SetSearch(string value) { _search.Value = value; _revision.Value++; }
+    private void ClearSearch() { _search.Value = ""; _revision.Value++; }
+    private void SetActiveTab(string? value) { if (value is not null) { _activeTab.Value = value; _revision.Value++; } }
+    private void SetHistoryAll() { _historyFilter.Value = "all"; _revision.Value++; }
+    private void SetHistorySuccess() { _historyFilter.Value = "success"; _revision.Value++; }
+    private void SetHistoryFailed() { _historyFilter.Value = "failed"; _revision.Value++; }
+    private void SetHistoryDry() { _historyFilter.Value = "dry"; _revision.Value++; }
+
+    private void AddSlot() => editor.Slots.Add(new SlotEditor("22:00", editor.MaxRunMinutes));
     private void RemoveSlot(SlotEditor slot) => editor.Slots.Remove(slot);
-    private void ToggleSchedule() => _scheduleExpanded.Value = !_scheduleExpanded.Value;
-    private void ToggleCopyOptions() => _copyOptionsExpanded.Value = !_copyOptionsExpanded.Value;
-    private void ToggleFilterOptions() => _filterOptionsExpanded.Value = !_filterOptionsExpanded.Value;
 
     private void SetName(string value) => editor.Name = value;
     private void SetSource(string value) => editor.Source = value;
     private void SetDestination(string value) => editor.Destination = value;
-    private void SetMaxRun(double? value) => editor.MaxRunMinutes = (decimal)(value ?? 0);
-    private void SetDaily(bool? value) => editor.Daily = value == true;
+    private void SetMaxRunText(string value) => editor.MaxRunMinutes = ParseClampedDecimal(value, 0, SyncJob.MaxRunMinutesLimit, editor.MaxRunMinutes);
+    private void StepMaxRun(decimal delta) => editor.MaxRunMinutes = Math.Clamp(editor.MaxRunMinutes + delta, 0, SyncJob.MaxRunMinutesLimit);
+    private void SetRunMinutesText(string value) => _runMinutes.Value = ParseClampedDecimal(value, 0, SyncJob.MaxRunMinutesLimit, _runMinutes.Value);
+    private void StepRunMinutes(decimal delta) => _runMinutes.Value = Math.Clamp(_runMinutes.Value + delta, 0, SyncJob.MaxRunMinutesLimit);
+    private void SetDaily(bool value) => editor.Daily = value;
     private void SetSlotTime(SlotEditor slot, string value) => slot.TimeText = value;
-    private void SetSlotMinutes(SlotEditor slot, double? value) => slot.Minutes = (decimal)(value ?? 0);
-    private void SetThreads(double? value) => editor.Threads = (decimal)(value ?? 1);
-    private void SetRetries(double? value) => editor.Retries = (decimal)(value ?? 0);
-    private void SetWait(double? value) => editor.WaitSeconds = (decimal)(value ?? 0);
-    private void SetEmptyDirectories(bool? value) => editor.EmptyDirectories = value == true;
-    private void SetRestartable(bool? value) => editor.Restartable = value == true;
-    private void SetSkipOlder(bool? value) => editor.SkipOlder = value == true;
-    private void SetFatTimes(bool? value) => editor.FatTimes = value == true;
+    private void SetSlotMinutesText(SlotEditor slot, string value) => slot.Minutes = ParseClampedDecimal(value, 0, SyncJob.MaxRunMinutesLimit, slot.Minutes);
+    private void StepSlotMinutes(SlotEditor slot, decimal delta) => slot.Minutes = Math.Clamp(slot.Minutes + delta, 0, SyncJob.MaxRunMinutesLimit);
+    private void SetThreadsText(string value) => editor.Threads = ParseClampedDecimal(value, 1, 128, editor.Threads);
+    private void StepThreads(decimal delta) => editor.Threads = Math.Clamp(editor.Threads + delta, 1, 128);
+    private void SetRetriesText(string value) => editor.Retries = ParseClampedDecimal(value, 0, 100, editor.Retries);
+    private void StepRetries(decimal delta) => editor.Retries = Math.Clamp(editor.Retries + delta, 0, 100);
+    private void SetWaitText(string value) => editor.WaitSeconds = ParseClampedDecimal(value, 0, 3600, editor.WaitSeconds);
+    private void StepWait(decimal delta) => editor.WaitSeconds = Math.Clamp(editor.WaitSeconds + delta, 0, 3600);
+    private void SetEmptyDirectories(bool value) => editor.EmptyDirectories = value;
+    private void ToggleEmptyDirectories() => editor.EmptyDirectories = !editor.EmptyDirectories;
+    private void SetRestartable(bool value) => editor.Restartable = value;
+    private void ToggleRestartable() => editor.Restartable = !editor.Restartable;
+    private void SetSkipOlder(bool value) => editor.SkipOlder = value;
+    private void ToggleSkipOlder() => editor.SkipOlder = !editor.SkipOlder;
+    private void SetFatTimes(bool value) => editor.FatTimes = value;
+    private void ToggleFatTimes() => editor.FatTimes = !editor.FatTimes;
     private void SetArguments(string value) => editor.AdditionalArguments = value;
     private void SetExcludeFiles(string value) => editor.ExcludeFiles = value;
     private void SetExcludeDirs(string value) => editor.ExcludeDirs = value;
-    private void SetNoFileList(bool? value) => editor.NoFileList = value == true;
-    private void SetNoDirectoryList(bool? value) => editor.NoDirectoryList = value == true;
-    private void SetNotifySuccess(bool? value) => editor.NotifySuccess = value == true;
+    private void SetNoFileList(bool value) => editor.NoFileList = value;
+    private void ToggleNoFileList() => editor.NoFileList = !editor.NoFileList;
+    private void SetNoDirectoryList(bool value) => editor.NoDirectoryList = value;
+    private void ToggleNoDirectoryList() => editor.NoDirectoryList = !editor.NoDirectoryList;
+    private void SetNotifySuccess(bool value) => editor.NotifySuccess = value;
+    private void ToggleNotifySuccess() => editor.NotifySuccess = !editor.NotifySuccess;
 }

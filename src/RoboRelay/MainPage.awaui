@@ -1,291 +1,820 @@
-@using AwAUI.Controls
-<div class="app-shell" data-revision="@_revision.Value">
+@using AwAUI.Shadcn
+@using AwAUI.Icons.Lucide
+<div class="@ShellClass" data-revision="@_revision.Value">
+    <div class="window-titlebar" @onpointerdown="TitleBarPointerDown" @ondblclick="ToggleMaximizeClick">
+        <div class="titlebar-left">
+            <div class="titlebar-mark">
+                <Icon Document="@LucideIcons.RefreshCw" Size="12px" />
+            </div>
+            <text class="titlebar-title">RoboRelay</text>
+            <text class="titlebar-meta">@Updater.Current</text>
+        </div>
+        <div class="titlebar-spacer"></div>
+        @if (ShowCustomWindowControls)
+        {
+            <div class="window-controls">
+                <div class="win-btn" title="最小化" @onclick="MinimizeClick">
+                    <Icon Document="@LucideIcons.Minus" Size="14px" />
+                </div>
+                <div class="win-btn" title="最大化 / 还原" @onclick="ToggleMaximizeClick">
+                    <span class="@MaxIconClass"></span>
+                </div>
+                <div class="win-btn win-close" title="关闭" @onclick="CloseClick">
+                    <Icon Document="@LucideIcons.X" Size="14px" />
+                </div>
+            </div>
+        }
+    </div>
+    <div class="workspace-body">
     <div class="sidebar">
-        <div class="brand"><text class="brand-mark">R</text><text class="brand-name">RoboRelay</text></div>
-        <Button IsAccent="true" @onclick="NewClick">＋ 新建任务</Button>
-        <text class="side-heading">同步任务 · @jobs.Count</text>
+        <div class="brand-row">
+            <div class="brand">
+                <div class="brand-mark">
+                    <Icon Document="@LucideIcons.RefreshCw" Size="16px" />
+                </div>
+                <div class="brand-text">
+                    <text class="brand-name">RoboRelay</text>
+                    <text class="brand-version">Robocopy 同步工作台 · @Updater.Current</text>
+                </div>
+            </div>
+            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSm" OnClick="_ => ToggleTheme()" title="切换深浅色主题">
+                <Icon Document="@(_dark.Value ? LucideIcons.Sun : LucideIcons.Moon)" Size="16px" />
+            </Button>
+        </div>
+
+        <Button Variant="ButtonVariant.Default" Class="new-job-btn" OnClick="_ => NewClick()">
+            <Icon Document="@LucideIcons.Plus" Size="15px" />
+            <text>新建任务</text>
+        </Button>
+
+        @if (jobs.Count > 0)
+        {
+            <InputGroup Class="search-group">
+                <InputGroupAddon Align="InputGroupAlign.InlineStart">
+                    <Icon Document="@LucideIcons.Search" Size="14px" />
+                </InputGroupAddon>
+                <InputGroupInput Value="@_search.Value" ValueChanged="SetSearch" Placeholder="筛选任务…" />
+                @if (_search.Value.Length > 0)
+                {
+                    <InputGroupAddon Align="InputGroupAlign.InlineEnd">
+                        <InputGroupButton Variant="ButtonVariant.Ghost" Size="InputGroupButtonSize.IconXs" OnClick="_ => ClearSearch()">
+                            <Icon Document="@LucideIcons.X" Size="13px" />
+                        </InputGroupButton>
+                    </InputGroupAddon>
+                }
+            </InputGroup>
+        }
+
+        <div class="side-section-header">
+            <text class="side-heading">同步任务</text>
+            <Badge Variant="BadgeVariant.Secondary" Class="count-badge">@jobs.Count</Badge>
+        </div>
+
         <div class="job-list">
             @if (jobs.Count == 0)
             {
-                <text class="muted empty-side">尚无已保存的任务</text>
+                <div class="empty-side">
+                    <Icon Document="@LucideIcons.Folder" Size="22px" />
+                    <text class="empty-side-title">暂无任务</text>
+                    <text class="muted">点击上方「新建任务」配置第一条单向同步规则</text>
+                </div>
             }
-            @foreach (var job in jobs.OrderBy(j => j.Name))
+            else if (FilteredJobs().Count == 0)
             {
-                <Button @key="job.Id" class="@JobClass(job)" @onclick="() => SelectJob(job)">
-                    <div class="job-item">
+                <div class="empty-side">
+                    <text class="muted">没有匹配「@_search.Value」的任务</text>
+                </div>
+            }
+            @foreach (var job in FilteredJobs())
+            {
+                <div @key="job.Id" class="@JobClass(job)" @onclick="() => SelectJob(job)">
+                    <div class="job-item-top">
+                        <span class="@JobDotClass(job)"></span>
                         <text class="job-name">@job.Name</text>
-                        <text class="muted job-sub">@JobSubtitle(job)</text>
+                        @if (JobStatusBadge(job) is { } badgeText)
+                        {
+                            <span class="@JobBadgeClass(job)">@badgeText</span>
+                        }
                     </div>
-                </Button>
+                    <div class="job-item-bottom">
+                        <text class="job-sub">@JobSubtitle(job)</text>
+                        @if (JobLastRunText(job) is { } lastText)
+                        {
+                            <text class="job-last">@lastText</text>
+                        }
+                    </div>
+                </div>
             }
         </div>
+
         <div class="side-bottom">
-            <ToggleSwitch IsChecked="@_awake.Value" IsCheckedChanged="AwakeChanged">保持电脑唤醒</ToggleSwitch>
-            <text class="muted">睡眠或退出程序可能错过每日任务。错过的任务不会补跑。</text>
-            <Button @onclick="SettingsClick">设置与更新</Button>
+            <div class="awake-card">
+                <div class="system-toggle-row">
+                    <div class="awake-title-wrap">
+                        <text class="awake-title">保持电脑唤醒</text>
+                        <text class="awake-desc">@(_awake.Value ? "已防睡眠，仍可关屏" : "睡眠可能错过任务")</text>
+                    </div>
+                    <Switch Checked="@_awake.Value" CheckedChanged="AwakeChanged" Size="SwitchSize.Sm" />
+                </div>
+                <Separator Class="system-sep" />
+                <div class="system-toggle-row">
+                    <div class="awake-title-wrap">
+                        <text class="awake-title">开机自动启动</text>
+                        <text class="awake-desc">@(_autoStart.Value ? "登录 Windows 后自动运行" : "需手动启动程序")</text>
+                    </div>
+                    <Switch Checked="@_autoStart.Value" CheckedChanged="AutoStartChanged" Size="SwitchSize.Sm" />
+                </div>
+            </div>
+            <div class="side-action-row">
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Class="side-action-btn" OnClick="_ => SettingsClick()">
+                    <Icon Document="@LucideIcons.Settings" Size="14px" />
+                    <text>设置</text>
+                </Button>
+                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Class="side-action-btn" OnClick="_ => UpdatesClick()">
+                    <Icon Document="@LucideIcons.RefreshCw" Size="14px" />
+                    <text>更新</text>
+                </Button>
+            </div>
         </div>
     </div>
 
     <div class="main-column">
         <div class="topbar">
             <div class="heading">
-                <text class="page-title">@_heading.Value</text>
-                <text class="muted">@_schedule.Value</text>
+                <div class="title-row">
+                    <text class="page-title">@_heading.Value</text>
+                    @if (_view.Value == "edit" && dirty)
+                    {
+                        <span class="pill pill-warning">未保存</span>
+                    }
+                    @if (engine.IsRunning(editor.Original.Id))
+                    {
+                        <span class="pill pill-info">执行中</span>
+                    }
+                </div>
+                <div class="subtitle-row">
+                    <span class="@SchedulePillClass()">@_schedule.Value</span>
+                    @if (_view.Value == "edit" && !string.IsNullOrWhiteSpace(editor.Source))
+                    {
+                        <text class="muted top-path">@CompactPath(editor.Source) → @CompactPath(editor.Destination)</text>
+                    }
+                </div>
             </div>
-            @if (engine.IsRunning(editor.Original.Id) || _outputRun.Value is not null)
-            {
-                <Button @onclick="LiveClick">@(_outputRun.Value is null ? "查看实时输出" : "返回任务")</Button>
-            }
-            <Button @onclick="HistoryClick">@(_view.Value == "history" ? "返回任务" : "执行历史")</Button>
+            <div class="topbar-actions">
+                <div class="view-switcher">
+                    <Button Variant="@(_view.Value == "edit" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                            Size="ButtonSize.Sm" OnClick="_ => ShowEditView()">
+                        <Icon Document="@LucideIcons.LayoutDashboard" Size="14px" />
+                        <text>任务配置</text>
+                    </Button>
+                    <Button Variant="@(_view.Value == "history" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                            Size="ButtonSize.Sm" OnClick="_ => ShowHistoryView()">
+                        <Icon Document="@LucideIcons.Calendar" Size="14px" />
+                        <text>执行历史</text>
+                        @if (JobHistoryCount(editor.Original.Id) > 0)
+                        {
+                            <span class="mini-count">@JobHistoryCount(editor.Original.Id)</span>
+                        }
+                    </Button>
+                    @if (engine.IsRunning(editor.Original.Id) || _outputRun.Value is not null)
+                    {
+                        <Button Variant="@(_view.Value == "live" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                Size="ButtonSize.Sm" OnClick="_ => LiveClick()">
+                            <Icon Document="@LucideIcons.RefreshCw" Size="14px" />
+                            <text>实时输出</text>
+                        </Button>
+                    }
+                </div>
+            </div>
         </div>
 
         @if (_view.Value == "history")
         {
-            <div class="content-area">
-                <text class="content-title">执行历史</text>
-                @if (_historyRuns.Count == 0)
-                {
-                    <text class="muted">此任务还没有执行记录。</text>
-                }
-                @foreach (var run in _historyRuns)
-                {
-                    <div @key="run.Key" class="history-card">
-                        <text class="history-title">@run.Started.LocalDateTime.ToString("yyyy-MM-dd  HH:mm:ss")　@run.Mode · @run.Result</text>
-                        <text class="muted">@HistorySummary(run)</text>
-                        @if (run.Detail.Length > 0)
-                        {
-                            <text class="history-detail">@run.Detail</text>
-                        }
-                        <SelectableTextBlock class="command-text" Text="@run.Command" />
-                        @if (run.Ended is not null && File.Exists(store.Log(run.JobId, run.Key)))
-                        {
-                            <Button @onclick="() => OpenHistoryLog(run)">查看 Robocopy 日志</Button>
-                        }
+            <div class="content-area history-view">
+                <div class="history-toolbar">
+                    <div>
+                        <text class="content-title">执行历史</text>
+                        <text class="muted">保留每次执行的返回码、命令与 Unicode 日志</text>
                     </div>
+                    <div class="filter-pills">
+                        <Button Variant="@(_historyFilter.Value == "all" ? ButtonVariant.Default : ButtonVariant.Outline)"
+                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryAll()">全部 (@_historyRuns.Count)</Button>
+                        <Button Variant="@(_historyFilter.Value == "success" ? ButtonVariant.Default : ButtonVariant.Outline)"
+                                Size="ButtonSize.Xs" OnClick="_ => SetHistorySuccess()">成功 (@HistoryCount("成功"))</Button>
+                        <Button Variant="@(_historyFilter.Value == "failed" ? ButtonVariant.Default : ButtonVariant.Outline)"
+                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryFailed()">异常 (@FailedHistoryCount())</Button>
+                        <Button Variant="@(_historyFilter.Value == "dry" ? ButtonVariant.Default : ButtonVariant.Outline)"
+                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryDry()">试运行 (@DryHistoryCount())</Button>
+                    </div>
+                </div>
+
+                @if (FilteredHistory().Count == 0)
+                {
+                    <Empty Class="history-empty">
+                        <EmptyHeader>
+                            <EmptyMedia Variant="EmptyMediaVariant.Icon">
+                                <Icon Document="@LucideIcons.Calendar" Size="20px" />
+                            </EmptyMedia>
+                            <EmptyTitle>@(_historyRuns.Count == 0 ? "暂无执行记录" : "当前筛选下无记录")</EmptyTitle>
+                            <EmptyDescription>@(_historyRuns.Count == 0 ? "可以先勾选「试运行 /L」预览差异，执行后的结果会出现在这里。" : "切换上方筛选条件查看其他记录。")</EmptyDescription>
+                        </EmptyHeader>
+                    </Empty>
                 }
+
+                <div class="history-list">
+                    @foreach (var run in FilteredHistory())
+                    {
+                        <Card @key="run.Key" Size="CardSize.Sm" Class="history-card">
+                            <CardHeader Class="history-card-header">
+                                <div class="history-meta-row">
+                                    <span class="@ResultPillClass(run.Result)">@run.Result</span>
+                                    <Badge Variant="BadgeVariant.Outline">@run.Mode</Badge>
+                                    <text class="history-time">@run.Started.LocalDateTime.ToString("yyyy-MM-dd  HH:mm:ss")</text>
+                                    <text class="muted history-summary">@HistorySummary(run)</text>
+                                </div>
+                                @if (run.Ended is not null && File.Exists(store.Log(run.JobId, run.Key)))
+                                {
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="_ => OpenHistoryLog(run)">
+                                        <text>查看日志</text>
+                                    </Button>
+                                }
+                            </CardHeader>
+                            <CardContent Class="history-card-body">
+                                @if (run.Detail.Length > 0)
+                                {
+                                    <text class="history-detail">@run.Detail</text>
+                                }
+                                <div class="command-box">
+                                    <AwAUI.Controls.SelectableTextBlock Class="command-text" Text="@run.Command" />
+                                </div>
+                            </CardContent>
+                        </Card>
+                    }
+                </div>
+
                 @if (_selectedLog.Value is not null)
                 {
-                    <div class="log-card">
-                        <div class="log-heading">
-                            <text class="section-title">Robocopy 日志 · 第 @(_logPrevious.Count + 1) 页</text>
-                            <div class="button-row">
-                                <Button IsEnabled="@(!_logLoading && _logPrevious.Count > 0)" @onclick="PreviousLog">上一页</Button>
-                                <Button IsEnabled="@(!_logLoading && _logNext.Value is not null)" @onclick="NextLog">下一页</Button>
+                    <Card Size="CardSize.Sm" Class="log-viewer-card">
+                        <CardHeader Class="log-heading">
+                            <div class="log-title-row">
+                                <text class="section-title">Robocopy 日志</text>
+                                <Badge Variant="BadgeVariant.Secondary">第 @(_logPrevious.Count + 1) 页</Badge>
+                                <text class="muted">@_selectedLog.Value.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") · @_selectedLog.Value.Mode</text>
                             </div>
-                        </div>
-                        <SelectableTextBlock class="log-text" Text="@_logText.Value" />
-                    </div>
+                            <div class="button-row">
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logPrevious.Count == 0)" OnClick="_ => PreviousLog()">
+                                    <Icon Document="@LucideIcons.ChevronLeft" Size="13px" />
+                                    <text>上一页</text>
+                                </Button>
+                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logNext.Value is null)" OnClick="_ => NextLog()">
+                                    <text>下一页</text>
+                                    <Icon Document="@LucideIcons.ChevronRight" Size="13px" />
+                                </Button>
+                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconXs" OnClick="_ => CloseHistoryLog()">
+                                    <Icon Document="@LucideIcons.X" Size="14px" />
+                                </Button>
+                            </div>
+                        </CardHeader>
+                        <CardContent Class="log-viewer-body">
+                            <div class="terminal-box">
+                                <AwAUI.Controls.SelectableTextBlock Class="log-text" Text="@_logText.Value" />
+                            </div>
+                        </CardContent>
+                    </Card>
                 }
             </div>
         }
-        else if (_outputRun.Value is not null)
+        else if (_view.Value == "live" && _outputRun.Value is not null)
         {
             <div class="content-area output-view">
-                <div>
-                    <text class="content-title">Robocopy 实时输出</text>
-                    <text class="muted">@_outputStatus.Value</text>
-                    @if (_outputLimit.Value.Length > 0)
+                <div class="output-header">
+                    <div>
+                        <div class="title-row">
+                            <text class="content-title">Robocopy 实时输出</text>
+                            <span class="@ResultPillClass(_outputRun.Value.Result)">@_outputStatus.Value</span>
+                        </div>
+                        <text class="muted">自动跟随最新日志输出（UTF-16LE）</text>
+                    </div>
+                    @if (_busy.Value)
                     {
-                        <text class="muted">@_outputLimit.Value</text>
+                        <Button Variant="ButtonVariant.Destructive" Size="ButtonSize.Sm" Disabled="@(!_canStop.Value)" OnClick="_ => StopClick()">
+                            <Icon Document="@LucideIcons.OctagonX" Size="14px" />
+                            <text>停止执行</text>
+                        </Button>
                     }
                 </div>
-                <SelectableTextBlock class="log-text live-log" Text="@_outputText.Value" />
+                @if (_outputLimit.Value.Length > 0)
+                {
+                    <Alert Class="output-alert">
+                        <AlertDescription>@_outputLimit.Value</AlertDescription>
+                    </Alert>
+                }
+                <div class="terminal-box live-terminal">
+                    <AwAUI.Controls.SelectableTextBlock Class="log-text live-log" Text="@_outputText.Value" />
+                </div>
             </div>
         }
         else
         {
             <div class="content-area editor-view">
-                <div class="field">
-                    <Label>任务名称</Label>
-                    <TextBox Text="@editor.Name" TextChanged="SetName" Watermark="例如：工作文档备份" />
-                </div>
-                <div class="form-grid path-grid">
-                    <div class="field">
-                        <Label>源目录</Label>
-                        <div class="input-action">
-                            <TextBox Text="@editor.Source" TextChanged="SetSource" Watermark="选择要复制的文件夹" />
-                            <Button @onclick="SourceClick">浏览…</Button>
+                @if (IsSavedJob(editor.Original.Id))
+                {
+                    <div class="stats-grid">
+                        <div class="stat-card">
+                            <text class="stat-label">调度策略</text>
+                            <text class="stat-value">@StatScheduleValue()</text>
+                            <text class="stat-hint">@StatScheduleHint()</text>
                         </div>
-                    </div>
-                    <div class="field">
-                        <Label>目标目录</Label>
-                        <div class="input-action">
-                            <TextBox Text="@editor.Destination" TextChanged="SetDestination" Watermark="本机目录或 UNC 共享路径" />
-                            <Button @onclick="DestinationClick">浏览…</Button>
+                        <div class="stat-card">
+                            <text class="stat-label">复制参数</text>
+                            <text class="stat-value">@($"{editor.Threads} 线程 · 重试 {editor.Retries} 次")</text>
+                            <text class="stat-hint">@(editor.EmptyDirectories ? "包含空目录" : "跳过空目录") · @(editor.Restartable ? "断点续传" : "标准模式")</text>
                         </div>
-                    </div>
-                </div>
-                <div class="form-grid limit-row">
-                    <div class="field">
-                        <Label>手动执行默认时限（分钟）</Label>
-                        <NumericUpDown Value="@((double)editor.MaxRunMinutes)" ValueChanged="SetMaxRun" Minimum="0"
-                                       Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
-                    </div>
-                    <text class="muted field-hint">0 表示不限时，超时会强制停止复制。</text>
-                </div>
-
-                <div class="option-card">
-                    <Button class="option-header" @onclick="ToggleSchedule">
-                        <text>每日执行</text><text class="muted">@editor.ScheduleSummary</text>
-                    </Button>
-                    @if (_scheduleExpanded.Value)
-                    {
-                    <div class="option-content">
-                        <CheckBox IsChecked="@editor.Daily" IsCheckedChanged="SetDaily">启用每日执行</CheckBox>
-                        @foreach (var slot in editor.Slots)
-                        {
-                            <div @key="slot" class="slot-row">
-                                <div class="field">
-                                    <Label>本地时间</Label>
-                                    <TextBox Text="@slot.TimeText" TextChanged="v => SetSlotTime(slot, v)" Watermark="HH:mm" />
-                                </div>
-                                <div class="field">
-                                    <Label>时限（分钟，0 为不限）</Label>
-                                    <NumericUpDown Value="@((double)slot.Minutes)" ValueChanged="v => SetSlotMinutes(slot, v)"
-                                                   Minimum="0" Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
-                                </div>
-                                <Button @onclick="() => RemoveSlot(slot)">移除</Button>
+                        <div class="stat-card">
+                            <text class="stat-label">最近执行</text>
+                            <div class="stat-value-row">
+                                @if (GetLatestRun(editor.Original.Id) is { } latest)
+                                {
+                                    <span class="@ResultPillClass(latest.Result)">@latest.Result</span>
+                                    <text class="stat-value-inline">@latest.Mode</text>
+                                }
+                                else
+                                {
+                                    <text class="stat-value">尚未执行</text>
+                                }
                             </div>
-                        }
-                        <Button @onclick="AddSlot">添加执行时间</Button>
+                            <text class="stat-hint">@StatLatestHint()</text>
+                        </div>
                     </div>
-                    }
-                </div>
+                }
 
-                <div class="option-card">
-                    <Button class="option-header" @onclick="ToggleCopyOptions">
-                        <text>高级复制选项</text><text class="muted">@editor.CopyOptionsSummary</text>
-                    </Button>
-                    @if (_copyOptionsExpanded.Value)
-                    {
-                    <div class="option-content">
-                        <div class="form-grid three">
-                            <div class="field"><Label>并行线程</Label><NumericUpDown Value="@((double)editor.Threads)" ValueChanged="SetThreads" Minimum="1" Maximum="128" ClipValueToMinMax="true" /></div>
-                            <div class="field"><Label>重试次数</Label><NumericUpDown Value="@((double)editor.Retries)" ValueChanged="SetRetries" Minimum="0" Maximum="100" ClipValueToMinMax="true" /></div>
-                            <div class="field"><Label>重试间隔（秒）</Label><NumericUpDown Value="@((double)editor.WaitSeconds)" ValueChanged="SetWait" Minimum="0" Maximum="3600" ClipValueToMinMax="true" /></div>
+                <Card Size="CardSize.Sm" Class="section-card">
+                    <CardHeader Class="section-card-header">
+                        <div class="header-text-col">
+                            <CardTitle>基本信息与目录</CardTitle>
+                            <CardDescription>单向复制源文件到目标位置，始终保留目标目录独有的文件。</CardDescription>
                         </div>
-                        <div class="check-row">
-                            <CheckBox IsChecked="@editor.EmptyDirectories" IsCheckedChanged="SetEmptyDirectories">包含空目录</CheckBox>
-                            <CheckBox IsChecked="@editor.Restartable" IsCheckedChanged="SetRestartable">断点续传</CheckBox>
-                            <CheckBox IsChecked="@editor.SkipOlder" IsCheckedChanged="SetSkipOlder">跳过较旧源文件</CheckBox>
-                            <CheckBox IsChecked="@editor.FatTimes" IsCheckedChanged="SetFatTimes">两秒时间精度</CheckBox>
+                    </CardHeader>
+                    <CardContent Class="section-card-body">
+                        <div class="top-form-grid">
+                            <div class="field">
+                                <Label>任务名称</Label>
+                                <Input Value="@editor.Name" ValueChanged="SetName" Placeholder="例如：工作文档每日备份" />
+                            </div>
+                            <div class="field">
+                                <Label>手动执行默认时限（分钟）</Label>
+                                <div class="limit-inline">
+                                    <div class="stepper">
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(-5)">
+                                            <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                        </Button>
+                                        <Input Value="@editor.MaxRunMinutes.ToString()" ValueChanged="SetMaxRunText" Placeholder="0" Class="stepper-input" />
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(5)">
+                                            <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                        </Button>
+                                    </div>
+                                    <text class="muted">0 为不限时</text>
+                                </div>
+                            </div>
                         </div>
-                        <div class="field">
-                            <Label>自定义 Robocopy 参数</Label>
-                            <TextBox Text="@editor.AdditionalArguments" TextChanged="SetArguments" Watermark="/MAXAGE:30 /FP" />
-                            <text class="muted">参数用空格分隔，含空格的路径或文件名请用双引号包裹。</text>
-                        </div>
-                    </div>
-                    }
-                </div>
 
-                <div class="option-card">
-                    <Button class="option-header" @onclick="ToggleFilterOptions">
-                        <text>筛选、日志与通知</text><text class="muted">@editor.FilterOptionsSummary</text>
-                    </Button>
-                    @if (_filterOptionsExpanded.Value)
-                    {
-                    <div class="option-content">
-                        <div class="form-grid">
-                            <div class="field"><Label>排除文件</Label><TextBox Text="@editor.ExcludeFiles" TextChanged="SetExcludeFiles" Watermark="*.tmp; *.bak" /></div>
-                            <div class="field"><Label>排除目录</Label><TextBox Text="@editor.ExcludeDirs" TextChanged="SetExcludeDirs" Watermark=".git; node_modules" /></div>
+                        <div class="path-stack">
+                            <div class="field">
+                                <Label>源目录</Label>
+                                <div class="input-action">
+                                    <Input Value="@editor.Source" ValueChanged="SetSource" Placeholder="选择要复制的本地文件夹或 UNC 路径" Class="mono-input" />
+                                    <Button Variant="ButtonVariant.Outline" OnClick="_ => SourceClick()">
+                                        <Icon Document="@LucideIcons.Folder" Size="14px" />
+                                        <text>浏览…</text>
+                                    </Button>
+                                </div>
+                            </div>
+                            <div class="flow-divider">
+                                <span class="flow-line"></span>
+                                <span class="flow-chip">
+                                    <Icon Document="@LucideIcons.ArrowDown" Size="12px" />
+                                    <text>单向镜像同步（保留目标独有文件）</text>
+                                </span>
+                                <span class="flow-line"></span>
+                            </div>
+                            <div class="field">
+                                <Label>目标目录</Label>
+                                <div class="input-action">
+                                    <Input Value="@editor.Destination" ValueChanged="SetDestination" Placeholder="本机备份目录或 \\server\share\backup" Class="mono-input" />
+                                    <Button Variant="ButtonVariant.Outline" OnClick="_ => DestinationClick()">
+                                        <Icon Document="@LucideIcons.Folder" Size="14px" />
+                                        <text>浏览…</text>
+                                    </Button>
+                                </div>
+                            </div>
                         </div>
-                        <div class="check-row">
-                            <CheckBox IsChecked="@editor.NoFileList" IsCheckedChanged="SetNoFileList">隐藏文件列表 /NFL</CheckBox>
-                            <CheckBox IsChecked="@editor.NoDirectoryList" IsCheckedChanged="SetNoDirectoryList">隐藏目录列表 /NDL</CheckBox>
-                            <CheckBox IsChecked="@editor.NotifySuccess" IsCheckedChanged="SetNotifySuccess">成功时也发 Bark</CheckBox>
-                        </div>
-                    </div>
-                    }
-                </div>
-                <text class="status">@_status.Value</text>
+                    </CardContent>
+                </Card>
+
+                <Tabs Value="@_activeTab.Value" ValueChanged="SetActiveTab" Class="options-tabs">
+                    <TabsList Class="options-tabs-list">
+                        <TabsTrigger Value="schedule" Class="options-tab-trigger">
+                            <Icon Document="@LucideIcons.Calendar" Size="14px" />
+                            <text>每日执行</text>
+                            @if (editor.Daily)
+                            {
+                                <span class="tab-badge-on">@editor.Slots.Count</span>
+                            }
+                        </TabsTrigger>
+                        <TabsTrigger Value="copy" Class="options-tab-trigger">
+                            <Icon Document="@LucideIcons.RefreshCw" Size="14px" />
+                            <text>高级复制选项</text>
+                        </TabsTrigger>
+                        <TabsTrigger Value="filter" Class="options-tab-trigger">
+                            <Icon Document="@LucideIcons.Bell" Size="14px" />
+                            <text>筛选、日志与通知</text>
+                        </TabsTrigger>
+                    </TabsList>
+
+                    <TabsContent Value="schedule" Class="options-tab-content">
+                        <Card Size="CardSize.Sm" Class="section-card">
+                            <div class="card-inline-top">
+                                <div class="header-text-col">
+                                    <text class="card-heading">每日定时执行</text>
+                                    <text class="card-desc">@(editor.Daily ? editor.ScheduleSummary : "按设定的本地时间自动触发单向同步")</text>
+                                </div>
+                                <div class="switch-inline">
+                                    <text class="switch-label">@(editor.Daily ? "已启用" : "已关闭")</text>
+                                    <Switch Checked="@editor.Daily" CheckedChanged="SetDaily" />
+                                </div>
+                            </div>
+                            <CardContent Class="section-card-body">
+                                @if (!editor.Daily)
+                                {
+                                    <div class="inline-notice">
+                                        <Icon Document="@LucideIcons.Info" Size="15px" />
+                                        <text class="muted">当前为手动执行模式。打开右上角开关后可设置多个每日定时触发点，错过的任务不会补跑。</text>
+                                    </div>
+                                }
+                                @if (editor.Daily)
+                                {
+                                    <div class="slots-list">
+                                        @foreach (var slot in editor.Slots)
+                                        {
+                                            <div @key="slot" class="slot-row">
+                                                <div class="field">
+                                                    <Label>本地时间（24 小时制）</Label>
+                                                    <Input Value="@slot.TimeText" ValueChanged="v => SetSlotTime(slot, v)" Placeholder="HH:mm，例如 22:00" Class="mono-input" />
+                                                </div>
+                                                <div class="field">
+                                                    <Label>时限（分钟，0 为不限）</Label>
+                                                    <div class="stepper">
+                                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepSlotMinutes(slot, -5)">
+                                                            <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                                        </Button>
+                                                        <Input Value="@slot.Minutes.ToString()" ValueChanged="v => SetSlotMinutesText(slot, v)" Placeholder="0" Class="stepper-input" />
+                                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepSlotMinutes(slot, 5)">
+                                                            <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                                        </Button>
+                                                    </div>
+                                                </div>
+                                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSm" Class="slot-remove" OnClick="_ => RemoveSlot(slot)">
+                                                    <Icon Document="@LucideIcons.X" Size="14px" />
+                                                </Button>
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="slot-actions">
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="_ => AddSlot()">
+                                            <Icon Document="@LucideIcons.Plus" Size="14px" />
+                                            <text>添加执行时间</text>
+                                        </Button>
+                                    </div>
+                                }
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent Value="copy" Class="options-tab-content">
+                        <Card Size="CardSize.Sm" Class="section-card">
+                            <CardHeader Class="section-card-header">
+                                <div class="header-text-col">
+                                    <CardTitle>性能与复制行为</CardTitle>
+                                    <CardDescription>@editor.CopyOptionsSummary</CardDescription>
+                                </div>
+                            </CardHeader>
+                            <CardContent Class="section-card-body">
+                                <div class="form-grid three">
+                                    <div class="field">
+                                        <Label>并行线程 /MT</Label>
+                                        <div class="stepper">
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepThreads(-1)">
+                                                <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                            </Button>
+                                            <Input Value="@editor.Threads.ToString()" ValueChanged="SetThreadsText" Class="stepper-input" />
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepThreads(1)">
+                                                <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <div class="field">
+                                        <Label>重试次数 /R</Label>
+                                        <div class="stepper">
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepRetries(-1)">
+                                                <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                            </Button>
+                                            <Input Value="@editor.Retries.ToString()" ValueChanged="SetRetriesText" Class="stepper-input" />
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepRetries(1)">
+                                                <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                    <div class="field">
+                                        <Label>重试间隔（秒）/W</Label>
+                                        <div class="stepper">
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepWait(-1)">
+                                                <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                            </Button>
+                                            <Input Value="@editor.WaitSeconds.ToString()" ValueChanged="SetWaitText" Class="stepper-input" />
+                                            <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepWait(1)">
+                                                <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                            </Button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <Separator />
+
+                                <div class="toggle-grid">
+                                    <div class="toggle-item" @onclick="() => ToggleEmptyDirectories()">
+                                        <Checkbox Checked="@editor.EmptyDirectories" CheckedChanged="SetEmptyDirectories" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">包含空目录</text>
+                                            <text class="muted">使用 /E 保留空文件夹结构</text>
+                                        </div>
+                                    </div>
+                                    <div class="toggle-item" @onclick="() => ToggleRestartable()">
+                                        <Checkbox Checked="@editor.Restartable" CheckedChanged="SetRestartable" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">断点续传</text>
+                                            <text class="muted">使用 /Z 提高网络中断恢复能力</text>
+                                        </div>
+                                    </div>
+                                    <div class="toggle-item" @onclick="() => ToggleSkipOlder()">
+                                        <Checkbox Checked="@editor.SkipOlder" CheckedChanged="SetSkipOlder" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">跳过较旧源文件</text>
+                                            <text class="muted">使用 /XO 避免覆盖目标较新文件</text>
+                                        </div>
+                                    </div>
+                                    <div class="toggle-item" @onclick="() => ToggleFatTimes()">
+                                        <Checkbox Checked="@editor.FatTimes" CheckedChanged="SetFatTimes" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">两秒时间精度</text>
+                                            <text class="muted">使用 /FFT 兼容 NAS 与 FAT 文件系统</text>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="field">
+                                    <Label>自定义 Robocopy 参数</Label>
+                                    <Input Value="@editor.AdditionalArguments" ValueChanged="SetArguments" Placeholder="例如：/MAXAGE:30 /FP" Class="mono-input" />
+                                    <text class="muted">参数用空格分隔，含空格的路径或文件名请用双引号包裹。</text>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+
+                    <TabsContent Value="filter" Class="options-tab-content">
+                        <Card Size="CardSize.Sm" Class="section-card">
+                            <CardHeader Class="section-card-header">
+                                <div class="header-text-col">
+                                    <CardTitle>排除规则、日志精简与通知</CardTitle>
+                                    <CardDescription>@editor.FilterOptionsSummary</CardDescription>
+                                </div>
+                            </CardHeader>
+                            <CardContent Class="section-card-body">
+                                <div class="form-grid">
+                                    <div class="field">
+                                        <Label>排除文件 /XF</Label>
+                                        <Input Value="@editor.ExcludeFiles" ValueChanged="SetExcludeFiles" Placeholder="*.tmp; *.bak; Thumbs.db" Class="mono-input" />
+                                        <text class="muted">支持通配符，多项用分号分隔</text>
+                                    </div>
+                                    <div class="field">
+                                        <Label>排除目录 /XD</Label>
+                                        <Input Value="@editor.ExcludeDirs" ValueChanged="SetExcludeDirs" Placeholder=".git; node_modules; bin" Class="mono-input" />
+                                        <text class="muted">匹配目录名或完整路径，多项用分号分隔</text>
+                                    </div>
+                                </div>
+
+                                <Separator />
+
+                                <div class="toggle-grid three-cols">
+                                    <div class="toggle-item" @onclick="() => ToggleNoFileList()">
+                                        <Checkbox Checked="@editor.NoFileList" CheckedChanged="SetNoFileList" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">隐藏文件列表 /NFL</text>
+                                            <text class="muted">减少大批量同步日志体积</text>
+                                        </div>
+                                    </div>
+                                    <div class="toggle-item" @onclick="() => ToggleNoDirectoryList()">
+                                        <Checkbox Checked="@editor.NoDirectoryList" CheckedChanged="SetNoDirectoryList" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">隐藏目录列表 /NDL</text>
+                                            <text class="muted">仅记录摘要和异常条目</text>
+                                        </div>
+                                    </div>
+                                    <div class="toggle-item" @onclick="() => ToggleNotifySuccess()">
+                                        <Checkbox Checked="@editor.NotifySuccess" CheckedChanged="SetNotifySuccess" />
+                                        <div class="toggle-copy">
+                                            <text class="toggle-title">成功时也发 Bark</text>
+                                            <text class="muted">默认仅失败或超时推送</text>
+                                        </div>
+                                    </div>
+                                </div>
+                            </CardContent>
+                        </Card>
+                    </TabsContent>
+                </Tabs>
             </div>
         }
 
-        @if (_view.Value == "edit" && _outputRun.Value is null)
+        @if (_view.Value == "edit")
         {
             <div class="bottom-panel">
                 <div class="preview-heading">
-                    <div><text class="section-title">命令预览</text><text class="muted">执行时自动附加日志路径</text></div>
-                    <CheckBox IsChecked="@_dry.Value" IsCheckedChanged="DryChanged">试运行 /L</CheckBox>
-                    <Button IsEnabled="@_canPreview.Value" @onclick="CopyPreview">复制命令</Button>
+                    <div class="preview-title-group">
+                        <text class="section-title">命令预览</text>
+                        <text class="muted">执行时自动附加 /UNILOG 日志路径</text>
+                    </div>
+                    <div class="dry-switch-wrap">
+                        <Switch Checked="@_dry.Value" CheckedChanged="DryChanged" Size="SwitchSize.Sm" />
+                        <text class="dry-label">试运行 /L</text>
+                    </div>
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(!_canPreview.Value)" OnClick="_ => CopyPreview()">
+                        <Icon Document="@LucideIcons.Copy" Size="13px" />
+                        <text>复制命令</text>
+                    </Button>
                 </div>
-                <div class="command-preview">@_preview.Value</div>
+                <div class="@PreviewBoxClass()">@_preview.Value</div>
                 <div class="footer-actions">
-                    @if (jobs.Any(j => j.Id == editor.Original.Id))
-                    {
-                        <Button IsEnabled="@(!_busy.Value)" @onclick="DeleteClick">删除任务…</Button>
-                    }
-                    <text class="muted footer-status">@_status.Value</text>
-                    <Button IsEnabled="@(!_busy.Value && _canPreview.Value)" @onclick="SaveClick">保存任务</Button>
-                    @if (_busy.Value)
-                    {
-                        <Button IsAccent="true" IsEnabled="@_canStop.Value" @onclick="StopClick">停止执行</Button>
-                    }
-                    else
-                    {
-                        <Button IsAccent="true" IsEnabled="@_canPreview.Value" @onclick="RunClick">@(_dry.Value ? "试运行" : "执行同步")</Button>
-                    }
+                    <div class="footer-left">
+                        @if (IsSavedJob(editor.Original.Id))
+                        {
+                            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.Sm" Class="delete-btn" Disabled="@_busy.Value" OnClick="_ => DeleteClick()">
+                                <text>删除任务…</text>
+                            </Button>
+                        }
+                        <text class="@StatusClass()">@_status.Value</text>
+                    </div>
+                    <div class="footer-right">
+                        <Button Variant="ButtonVariant.Outline" Disabled="@(_busy.Value || !_canPreview.Value)" OnClick="_ => SaveClick()">
+                            <text>保存任务</text>
+                        </Button>
+                        @if (_busy.Value)
+                        {
+                            <Button Variant="ButtonVariant.Destructive" Disabled="@(!_canStop.Value)" OnClick="_ => StopClick()">
+                                <Icon Document="@LucideIcons.OctagonX" Size="15px" />
+                                <text>停止执行</text>
+                            </Button>
+                        }
+                        else
+                        {
+                            <Button Variant="ButtonVariant.Default" Disabled="@(!_canPreview.Value)" OnClick="_ => RunClick()">
+                                <text>@(_dry.Value ? "试运行 /L" : "执行同步")</text>
+                            </Button>
+                        }
+                    </div>
                 </div>
             </div>
         }
     </div>
 
-    @if (_modal.Value == "confirm")
-    {
-        <div class="modal-backdrop">
-            <div class="modal-card">
-                <text class="content-title">@_modalTitle.Value</text>
-                <text>@_modalMessage.Value</text>
-                <div class="modal-actions">
-                    <Button @onclick="CancelModal">取消</Button>
-                    <Button IsAccent="@(!_modalDanger.Value)" @onclick="ConfirmModal">@_modalAction.Value</Button>
+    <Dialog Open="@(_modal.Value == "confirm")" OpenChanged="OnConfirmOpenChanged">
+        <DialogContent Size="DialogSize.Sm" ShowCloseButton="true">
+            <DialogHeader>
+                <DialogTitle>@_modalTitle.Value</DialogTitle>
+                <DialogDescription>@_modalMessage.Value</DialogDescription>
+            </DialogHeader>
+            <DialogFooter>
+                <Button Variant="ButtonVariant.Outline" OnClick="_ => CancelModal()">取消</Button>
+                <Button Variant="@(_modalDanger.Value ? ButtonVariant.Destructive : ButtonVariant.Default)" OnClick="_ => ConfirmModal()">@_modalAction.Value</Button>
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>
+
+    <Dialog Open="@(_modal.Value == "run")" OpenChanged="OnRunOpenChanged">
+        <DialogContent Size="DialogSize.Sm" ShowCloseButton="true">
+            <DialogHeader>
+                <DialogTitle>@(_dry.Value ? "启动试运行 /L" : "启动手动同步")</DialogTitle>
+                <DialogDescription>临时时限仅对本次执行生效，不会修改任务默认值。</DialogDescription>
+            </DialogHeader>
+            <div class="dialog-body">
+                <div class="run-summary-box">
+                    <text class="run-summary-name">@editor.Name</text>
+                    <text class="muted mono-text">@editor.Source → @editor.Destination</text>
                 </div>
-            </div>
-        </div>
-    }
-    @if (_modal.Value == "run")
-    {
-        <div class="modal-backdrop">
-            <div class="modal-card">
-                <text class="content-title">@(_dry.Value ? "试运行" : "手动同步")</text>
-                <text>仅对本次执行生效。</text>
                 <div class="field">
                     <Label>本次最大执行时间（分钟，0 为不限）</Label>
-                    <NumericUpDown Value="@((double)_runMinutes.Value)" ValueChanged="v => _runMinutes.Value = (decimal)(v ?? 0)"
-                                   Minimum="0" Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
-                </div>
-                <div class="modal-actions">
-                    <Button @onclick="CancelModal">取消</Button>
-                    <Button IsAccent="true" @onclick="ConfirmRun">@(_dry.Value ? "开始试运行" : "开始同步")</Button>
+                    <div class="stepper">
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepRunMinutes(-5)">
+                            <Icon Document="@LucideIcons.Minus" Size="13px" />
+                        </Button>
+                        <Input Value="@_runMinutes.Value.ToString()" ValueChanged="SetRunMinutesText" Class="stepper-input" />
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepRunMinutes(5)">
+                            <Icon Document="@LucideIcons.Plus" Size="13px" />
+                        </Button>
+                    </div>
                 </div>
             </div>
-        </div>
-    }
-    @if (_modal.Value == "settings")
-    {
-        <div class="modal-backdrop">
-            <div class="modal-card settings-card">
-                <div class="modal-heading"><text class="content-title">设置与更新</text><Button @onclick="CloseSettings">关闭</Button></div>
-                <text class="section-title">Bark 通知</text>
-                <div class="field">
-                    <Label>设备地址</Label>
-                    <TextBox IsPassword="true" Text="@_barkEndpoint.Value" TextChanged="v => _barkEndpoint.Value = v"
-                             Watermark="https://api.day.app/设备密钥" />
-                    <text class="muted">设置后发送失败通知。成功通知可在每个任务中开启。</text>
+            <DialogFooter>
+                <Button Variant="ButtonVariant.Outline" OnClick="_ => CancelModal()">取消</Button>
+                <Button Variant="ButtonVariant.Default" OnClick="_ => ConfirmRun()">@(_dry.Value ? "开始试运行" : "开始同步")</Button>
+            </DialogFooter>
+        </DialogContent>
+    </Dialog>
+
+    <Dialog Open="@(_modal.Value == "settings")" OpenChanged="OnSettingsOpenChanged">
+        <DialogContent Size="DialogSize.Default" ShowCloseButton="true" Class="settings-dialog">
+            <DialogHeader>
+                <DialogTitle>设置</DialogTitle>
+                <DialogDescription>配置外观主题、系统启动项与 Bark 失败推送通知。</DialogDescription>
+            </DialogHeader>
+            <div class="settings-sections">
+                <div class="settings-block">
+                    <div class="settings-block-head">
+                        <Icon Document="@(_dark.Value ? LucideIcons.Moon : LucideIcons.Sun)" Size="15px" />
+                        <text class="section-title">外观与启动</text>
+                    </div>
+                    <div class="settings-row">
+                        <div class="settings-row-copy">
+                            <text class="toggle-title">深色模式</text>
+                            <text class="muted">切换浅色 / 深色 Slate + Blue 主题配色</text>
+                        </div>
+                        <Switch Checked="@_dark.Value" CheckedChanged="SetDarkMode" />
+                    </div>
+                    <div class="settings-row">
+                        <div class="settings-row-copy">
+                            <text class="toggle-title">开机自动启动</text>
+                            <text class="muted">写入当前用户的 Windows 启动项（HKCU\...\Run）</text>
+                        </div>
+                        <Switch Checked="@_autoStart.Value" CheckedChanged="AutoStartChanged" />
+                    </div>
                 </div>
-                <div class="button-row">
-                    <Button IsAccent="true" @onclick="SaveBark">保存通知设置</Button>
-                    <Button IsEnabled="@(!_settingsBusy.Value)" @onclick="TestBark">发送测试通知</Button>
+
+                <Separator />
+
+                <div class="settings-block">
+                    <div class="settings-block-head">
+                        <Icon Document="@LucideIcons.Bell" Size="15px" />
+                        <text class="section-title">Bark 通知</text>
+                    </div>
+                    <div class="field">
+                        <Label>设备地址</Label>
+                        <Input IsSensitive="true" InputType="password" Value="@_barkEndpoint.Value" ValueChanged="v => _barkEndpoint.Value = v" Placeholder="https://api.day.app/设备密钥" />
+                        <text class="muted">地址使用当前 Windows 用户的 DPAPI 加密保存。默认在任务失败或超时时发送。</text>
+                    </div>
+                    <div class="button-row">
+                        <Button Variant="ButtonVariant.Default" Size="ButtonSize.Sm" OnClick="_ => SaveBark()">保存通知设置</Button>
+                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" Disabled="@_settingsBusy.Value" OnClick="_ => TestBark()">发送测试通知</Button>
+                    </div>
+                    @if (_settingsFeedback.Value.Length > 0)
+                    {
+                        <Alert Class="settings-feedback">
+                            <AlertDescription>@_settingsFeedback.Value</AlertDescription>
+                        </Alert>
+                    }
                 </div>
-                <div class="separator"></div>
-                <text class="section-title">RoboRelay  @Updater.Current</text>
-                <div class="button-row">
-                    <Button IsAccent="true" IsEnabled="@(!_settingsBusy.Value)" @onclick="UpdateClick">@_updateButton.Value</Button>
-                    <Button @onclick="OpenDataDirectory">打开数据目录</Button>
-                </div>
-                <text class="muted feedback">@_settingsFeedback.Value</text>
             </div>
-        </div>
-    }
+        </DialogContent>
+    </Dialog>
+
+    <Dialog Open="@(_modal.Value == "update")" OpenChanged="OnSettingsOpenChanged">
+        <DialogContent Size="DialogSize.Sm" ShowCloseButton="true" Class="update-dialog">
+            <DialogHeader>
+                <DialogTitle>检查更新与数据</DialogTitle>
+                <DialogDescription>从 GitHub Releases 获取签名校验后的 Windows x64 安装包。</DialogDescription>
+            </DialogHeader>
+            <div class="settings-sections">
+                <div class="settings-row">
+                    <div class="settings-row-copy">
+                        <text class="toggle-title">RoboRelay</text>
+                        <text class="muted">当前安装版本</text>
+                    </div>
+                    <Badge Variant="BadgeVariant.Secondary">@Updater.Current</Badge>
+                </div>
+                <div class="button-row">
+                    <Button Variant="ButtonVariant.Default" Size="ButtonSize.Sm" Disabled="@_settingsBusy.Value" OnClick="_ => UpdateClick()">@_updateButton.Value</Button>
+                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="_ => OpenDataDirectory()">
+                        <Icon Document="@LucideIcons.Folder" Size="14px" />
+                        <text>打开数据目录</text>
+                    </Button>
+                </div>
+                @if (_updateFeedback.Value.Length > 0)
+                {
+                    <Alert Class="settings-feedback">
+                        <AlertDescription>@_updateFeedback.Value</AlertDescription>
+                    </Alert>
+                }
+            </div>
+        </DialogContent>
+    </Dialog>
+
+    </div>
+    <Toaster Store="@_toasts" Position="ToasterPosition.BottomRight" RichColors="true" CloseButton="true" />
 </div>

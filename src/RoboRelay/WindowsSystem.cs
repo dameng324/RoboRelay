@@ -1,3 +1,4 @@
+using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
@@ -36,6 +37,33 @@ internal static class WindowsSystem
         const uint continuous = 0x80000000, systemRequired = 1;
         if (SetThreadExecutionState(continuous | (enabled ? systemRequired : 0)) == 0)
             throw new Win32Exception(Marshal.GetLastWin32Error());
+    }
+
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "RoboRelay";
+
+    public static bool IsAutoStartEnabled()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+        var value = key?.GetValue(RunValueName) as string;
+        return !string.IsNullOrWhiteSpace(value);
+    }
+
+    public static void SetAutoStart(bool enabled)
+    {
+        using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true)
+            ?? throw new IOException("无法打开当前用户的开机启动注册表项。");
+        if (enabled)
+        {
+            var exe = Environment.ProcessPath;
+            if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe))
+                throw new InvalidOperationException("无法确定 RoboRelay 可执行文件路径。");
+            key.SetValue(RunValueName, $"\"{exe}\"", RegistryValueKind.String);
+        }
+        else
+        {
+            key.DeleteValue(RunValueName, throwOnMissingValue: false);
+        }
     }
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]

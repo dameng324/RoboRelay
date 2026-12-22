@@ -58,7 +58,7 @@ public sealed record RunRecord(Guid JobId, string JobName, string Key, string Mo
     public string Notification { get; init; } = "";
 }
 
-public sealed record Preferences(string ProtectedBarkUrl = "", bool KeepAwake = false);
+public sealed record Preferences(string ProtectedBarkUrl = "", bool KeepAwake = false, bool DarkMode = false);
 
 [JsonSerializable(typeof(SyncJob))]
 [JsonSerializable(typeof(RunRecord))]
