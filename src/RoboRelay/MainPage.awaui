@@ -99,7 +99,7 @@
                     <Label>任务名称</Label>
                     <TextBox Text="@editor.Name" TextChanged="SetName" Watermark="例如：工作文档备份" />
                 </div>
-                <div class="form-grid">
+                <div class="form-grid path-grid">
                     <div class="field">
                         <Label>源目录</Label>
                         <div class="input-action">

@@ -9,7 +9,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AwAUIUseDesktop>true</AwAUIUseDesktop>
     <AwAUIUseMarkup>true</AwAUIUseMarkup>
-    <Version>0.1.8</Version>
+    <Version>0.1.9</Version>
     <Product>RoboRelay</Product>
     <ApplicationIcon>Assets\RoboRelay.ico</ApplicationIcon>
   </PropertyGroup>
