@@ -1,14 +1,15 @@
 using System.Runtime.InteropServices;
-using Avalonia;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Markup.Xaml;
-using TKCode.Arc;
-using TKCode.Arc.Localization;
+using AwAUI;
+using AwAUI.Desktop;
+using AwAUI.Platform;
+using AwAUI.UI;
 
 namespace RoboRelay;
 
 internal static class Program
 {
+    internal static Store Storage { get; set; } = null!;
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int MessageBoxW(IntPtr owner, string body, string title, uint flags);
 
@@ -33,12 +34,9 @@ internal static class Program
             using (instance)
             using (var marker = new Mutex(false, @"Local\RoboRelay.Desktop"))
             {
-                App.Storage = new Store(root);
-                App.Storage.Recover();
-                return AppBuilder.Configure<App>().UsePlatformDetect()
-                    .UseArc(arc => arc.UseArcControls().UseLanguages(LanguageTags.ZhCN, [LanguageTags.ZhCN])
-                        .WithTheme(theme => theme.Appearance(ArcAppearance.System).Accent(ArcAccentPreset.Green)))
-                    .StartWithClassicDesktopLifetime(args);
+                Storage = new Store(root);
+                Storage.Recover();
+                return AwAppBuilder.Create().Run<RoboRelayApplication>(args);
             }
         }
         catch (Exception e)
@@ -49,14 +47,20 @@ internal static class Program
     }
 }
 
-public sealed partial class App : Application
+internal sealed class RoboRelayApplication : Application
 {
-    internal static Store Storage { get; set; } = null!;
-    public override void Initialize() => AvaloniaXamlLoader.Load(this);
+    public override void Initialize() { }
+
     public override void OnFrameworkInitializationCompleted()
     {
-        if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow(Storage);
-        base.OnFrameworkInitializationCompleted();
+        if (Lifetime is not DesktopApplicationLifetime desktop) return;
+        var page = new MainPage(Program.Storage);
+        var window = new Window(new WindowOptions
+        {
+            Title = "RoboRelay",
+            Size = new Size(1080, 820),
+        }) { Content = page };
+        page.AttachWindow(window);
+        desktop.MainWindow = window;
     }
 }

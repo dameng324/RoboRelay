@@ -1,0 +1,291 @@
+@using AwAUI.Controls
+<div class="app-shell" data-revision="@_revision.Value">
+    <div class="sidebar">
+        <div class="brand"><text class="brand-mark">R</text><text class="brand-name">RoboRelay</text></div>
+        <Button IsAccent="true" @onclick="NewClick">＋ 新建任务</Button>
+        <text class="side-heading">同步任务 · @jobs.Count</text>
+        <div class="job-list">
+            @if (jobs.Count == 0)
+            {
+                <text class="muted empty-side">尚无已保存的任务</text>
+            }
+            @foreach (var job in jobs.OrderBy(j => j.Name))
+            {
+                <Button @key="job.Id" class="@JobClass(job)" @onclick="() => SelectJob(job)">
+                    <div class="job-item">
+                        <text class="job-name">@job.Name</text>
+                        <text class="muted job-sub">@JobSubtitle(job)</text>
+                    </div>
+                </Button>
+            }
+        </div>
+        <div class="side-bottom">
+            <ToggleSwitch IsChecked="@_awake.Value" IsCheckedChanged="AwakeChanged">保持电脑唤醒</ToggleSwitch>
+            <text class="muted">睡眠或退出程序可能错过每日任务。错过的任务不会补跑。</text>
+            <Button @onclick="SettingsClick">设置与更新</Button>
+        </div>
+    </div>
+
+    <div class="main-column">
+        <div class="topbar">
+            <div class="heading">
+                <text class="page-title">@_heading.Value</text>
+                <text class="muted">@_schedule.Value</text>
+            </div>
+            @if (engine.IsRunning(editor.Original.Id) || _outputRun.Value is not null)
+            {
+                <Button @onclick="LiveClick">@(_outputRun.Value is null ? "查看实时输出" : "返回任务")</Button>
+            }
+            <Button @onclick="HistoryClick">@(_view.Value == "history" ? "返回任务" : "执行历史")</Button>
+        </div>
+
+        @if (_view.Value == "history")
+        {
+            <div class="content-area">
+                <text class="content-title">执行历史</text>
+                @if (_historyRuns.Count == 0)
+                {
+                    <text class="muted">此任务还没有执行记录。</text>
+                }
+                @foreach (var run in _historyRuns)
+                {
+                    <div @key="run.Key" class="history-card">
+                        <text class="history-title">@run.Started.LocalDateTime.ToString("yyyy-MM-dd  HH:mm:ss")　@run.Mode · @run.Result</text>
+                        <text class="muted">@HistorySummary(run)</text>
+                        @if (run.Detail.Length > 0)
+                        {
+                            <text class="history-detail">@run.Detail</text>
+                        }
+                        <SelectableTextBlock class="command-text" Text="@run.Command" />
+                        @if (run.Ended is not null && File.Exists(store.Log(run.JobId, run.Key)))
+                        {
+                            <Button @onclick="() => OpenHistoryLog(run)">查看 Robocopy 日志</Button>
+                        }
+                    </div>
+                }
+                @if (_selectedLog.Value is not null)
+                {
+                    <div class="log-card">
+                        <div class="log-heading">
+                            <text class="section-title">Robocopy 日志 · 第 @(_logPrevious.Count + 1) 页</text>
+                            <div class="button-row">
+                                <Button IsEnabled="@(!_logLoading && _logPrevious.Count > 0)" @onclick="PreviousLog">上一页</Button>
+                                <Button IsEnabled="@(!_logLoading && _logNext.Value is not null)" @onclick="NextLog">下一页</Button>
+                            </div>
+                        </div>
+                        <SelectableTextBlock class="log-text" Text="@_logText.Value" />
+                    </div>
+                }
+            </div>
+        }
+        else if (_outputRun.Value is not null)
+        {
+            <div class="content-area output-view">
+                <div>
+                    <text class="content-title">Robocopy 实时输出</text>
+                    <text class="muted">@_outputStatus.Value</text>
+                    @if (_outputLimit.Value.Length > 0)
+                    {
+                        <text class="muted">@_outputLimit.Value</text>
+                    }
+                </div>
+                <SelectableTextBlock class="log-text live-log" Text="@_outputText.Value" />
+            </div>
+        }
+        else
+        {
+            <div class="content-area editor-view">
+                <div class="field">
+                    <Label>任务名称</Label>
+                    <TextBox Text="@editor.Name" TextChanged="SetName" Watermark="例如：工作文档备份" />
+                </div>
+                <div class="form-grid">
+                    <div class="field">
+                        <Label>源目录</Label>
+                        <div class="input-action">
+                            <TextBox Text="@editor.Source" TextChanged="SetSource" Watermark="选择要复制的文件夹" />
+                            <Button @onclick="SourceClick">浏览…</Button>
+                        </div>
+                    </div>
+                    <div class="field">
+                        <Label>目标目录</Label>
+                        <div class="input-action">
+                            <TextBox Text="@editor.Destination" TextChanged="SetDestination" Watermark="本机目录或 UNC 共享路径" />
+                            <Button @onclick="DestinationClick">浏览…</Button>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-grid limit-row">
+                    <div class="field">
+                        <Label>手动执行默认时限（分钟）</Label>
+                        <NumericUpDown Value="@((double)editor.MaxRunMinutes)" ValueChanged="SetMaxRun" Minimum="0"
+                                       Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
+                    </div>
+                    <text class="muted field-hint">0 表示不限时，超时会强制停止复制。</text>
+                </div>
+
+                <div class="option-card">
+                    <Button class="option-header" @onclick="ToggleSchedule">
+                        <text>每日执行</text><text class="muted">@editor.ScheduleSummary</text>
+                    </Button>
+                    @if (_scheduleExpanded.Value)
+                    {
+                    <div class="option-content">
+                        <CheckBox IsChecked="@editor.Daily" IsCheckedChanged="SetDaily">启用每日执行</CheckBox>
+                        @foreach (var slot in editor.Slots)
+                        {
+                            <div @key="slot" class="slot-row">
+                                <div class="field">
+                                    <Label>本地时间</Label>
+                                    <TextBox Text="@slot.TimeText" TextChanged="v => SetSlotTime(slot, v)" Watermark="HH:mm" />
+                                </div>
+                                <div class="field">
+                                    <Label>时限（分钟，0 为不限）</Label>
+                                    <NumericUpDown Value="@((double)slot.Minutes)" ValueChanged="v => SetSlotMinutes(slot, v)"
+                                                   Minimum="0" Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
+                                </div>
+                                <Button @onclick="() => RemoveSlot(slot)">移除</Button>
+                            </div>
+                        }
+                        <Button @onclick="AddSlot">添加执行时间</Button>
+                    </div>
+                    }
+                </div>
+
+                <div class="option-card">
+                    <Button class="option-header" @onclick="ToggleCopyOptions">
+                        <text>高级复制选项</text><text class="muted">@editor.CopyOptionsSummary</text>
+                    </Button>
+                    @if (_copyOptionsExpanded.Value)
+                    {
+                    <div class="option-content">
+                        <div class="form-grid three">
+                            <div class="field"><Label>并行线程</Label><NumericUpDown Value="@((double)editor.Threads)" ValueChanged="SetThreads" Minimum="1" Maximum="128" ClipValueToMinMax="true" /></div>
+                            <div class="field"><Label>重试次数</Label><NumericUpDown Value="@((double)editor.Retries)" ValueChanged="SetRetries" Minimum="0" Maximum="100" ClipValueToMinMax="true" /></div>
+                            <div class="field"><Label>重试间隔（秒）</Label><NumericUpDown Value="@((double)editor.WaitSeconds)" ValueChanged="SetWait" Minimum="0" Maximum="3600" ClipValueToMinMax="true" /></div>
+                        </div>
+                        <div class="check-row">
+                            <CheckBox IsChecked="@editor.EmptyDirectories" IsCheckedChanged="SetEmptyDirectories">包含空目录</CheckBox>
+                            <CheckBox IsChecked="@editor.Restartable" IsCheckedChanged="SetRestartable">断点续传</CheckBox>
+                            <CheckBox IsChecked="@editor.SkipOlder" IsCheckedChanged="SetSkipOlder">跳过较旧源文件</CheckBox>
+                            <CheckBox IsChecked="@editor.FatTimes" IsCheckedChanged="SetFatTimes">两秒时间精度</CheckBox>
+                        </div>
+                        <div class="field">
+                            <Label>自定义 Robocopy 参数</Label>
+                            <TextBox Text="@editor.AdditionalArguments" TextChanged="SetArguments" Watermark="/MAXAGE:30 /FP" />
+                            <text class="muted">参数用空格分隔，含空格的路径或文件名请用双引号包裹。</text>
+                        </div>
+                    </div>
+                    }
+                </div>
+
+                <div class="option-card">
+                    <Button class="option-header" @onclick="ToggleFilterOptions">
+                        <text>筛选、日志与通知</text><text class="muted">@editor.FilterOptionsSummary</text>
+                    </Button>
+                    @if (_filterOptionsExpanded.Value)
+                    {
+                    <div class="option-content">
+                        <div class="form-grid">
+                            <div class="field"><Label>排除文件</Label><TextBox Text="@editor.ExcludeFiles" TextChanged="SetExcludeFiles" Watermark="*.tmp; *.bak" /></div>
+                            <div class="field"><Label>排除目录</Label><TextBox Text="@editor.ExcludeDirs" TextChanged="SetExcludeDirs" Watermark=".git; node_modules" /></div>
+                        </div>
+                        <div class="check-row">
+                            <CheckBox IsChecked="@editor.NoFileList" IsCheckedChanged="SetNoFileList">隐藏文件列表 /NFL</CheckBox>
+                            <CheckBox IsChecked="@editor.NoDirectoryList" IsCheckedChanged="SetNoDirectoryList">隐藏目录列表 /NDL</CheckBox>
+                            <CheckBox IsChecked="@editor.NotifySuccess" IsCheckedChanged="SetNotifySuccess">成功时也发 Bark</CheckBox>
+                        </div>
+                    </div>
+                    }
+                </div>
+                <text class="status">@_status.Value</text>
+            </div>
+        }
+
+        @if (_view.Value == "edit" && _outputRun.Value is null)
+        {
+            <div class="bottom-panel">
+                <div class="preview-heading">
+                    <div><text class="section-title">命令预览</text><text class="muted">执行时自动附加日志路径</text></div>
+                    <CheckBox IsChecked="@_dry.Value" IsCheckedChanged="DryChanged">试运行 /L</CheckBox>
+                    <Button IsEnabled="@_canPreview.Value" @onclick="CopyPreview">复制命令</Button>
+                </div>
+                <div class="command-preview">@_preview.Value</div>
+                <div class="footer-actions">
+                    @if (jobs.Any(j => j.Id == editor.Original.Id))
+                    {
+                        <Button IsEnabled="@(!_busy.Value)" @onclick="DeleteClick">删除任务…</Button>
+                    }
+                    <text class="muted footer-status">@_status.Value</text>
+                    <Button IsEnabled="@(!_busy.Value && _canPreview.Value)" @onclick="SaveClick">保存任务</Button>
+                    @if (_busy.Value)
+                    {
+                        <Button IsAccent="true" IsEnabled="@_canStop.Value" @onclick="StopClick">停止执行</Button>
+                    }
+                    else
+                    {
+                        <Button IsAccent="true" IsEnabled="@_canPreview.Value" @onclick="RunClick">@(_dry.Value ? "试运行" : "执行同步")</Button>
+                    }
+                </div>
+            </div>
+        }
+    </div>
+
+    @if (_modal.Value == "confirm")
+    {
+        <div class="modal-backdrop">
+            <div class="modal-card">
+                <text class="content-title">@_modalTitle.Value</text>
+                <text>@_modalMessage.Value</text>
+                <div class="modal-actions">
+                    <Button @onclick="CancelModal">取消</Button>
+                    <Button IsAccent="@(!_modalDanger.Value)" @onclick="ConfirmModal">@_modalAction.Value</Button>
+                </div>
+            </div>
+        </div>
+    }
+    @if (_modal.Value == "run")
+    {
+        <div class="modal-backdrop">
+            <div class="modal-card">
+                <text class="content-title">@(_dry.Value ? "试运行" : "手动同步")</text>
+                <text>仅对本次执行生效。</text>
+                <div class="field">
+                    <Label>本次最大执行时间（分钟，0 为不限）</Label>
+                    <NumericUpDown Value="@((double)_runMinutes.Value)" ValueChanged="v => _runMinutes.Value = (decimal)(v ?? 0)"
+                                   Minimum="0" Maximum="@((double)SyncJob.MaxRunMinutesLimit)" ClipValueToMinMax="true" />
+                </div>
+                <div class="modal-actions">
+                    <Button @onclick="CancelModal">取消</Button>
+                    <Button IsAccent="true" @onclick="ConfirmRun">@(_dry.Value ? "开始试运行" : "开始同步")</Button>
+                </div>
+            </div>
+        </div>
+    }
+    @if (_modal.Value == "settings")
+    {
+        <div class="modal-backdrop">
+            <div class="modal-card settings-card">
+                <div class="modal-heading"><text class="content-title">设置与更新</text><Button @onclick="CloseSettings">关闭</Button></div>
+                <text class="section-title">Bark 通知</text>
+                <div class="field">
+                    <Label>设备地址</Label>
+                    <TextBox IsPassword="true" Text="@_barkEndpoint.Value" TextChanged="v => _barkEndpoint.Value = v"
+                             Watermark="https://api.day.app/设备密钥" />
+                    <text class="muted">设置后发送失败通知。成功通知可在每个任务中开启。</text>
+                </div>
+                <div class="button-row">
+                    <Button IsAccent="true" @onclick="SaveBark">保存通知设置</Button>
+                    <Button IsEnabled="@(!_settingsBusy.Value)" @onclick="TestBark">发送测试通知</Button>
+                </div>
+                <div class="separator"></div>
+                <text class="section-title">RoboRelay  @Updater.Current</text>
+                <div class="button-row">
+                    <Button IsAccent="true" IsEnabled="@(!_settingsBusy.Value)" @onclick="UpdateClick">@_updateButton.Value</Button>
+                    <Button @onclick="OpenDataDirectory">打开数据目录</Button>
+                </div>
+                <text class="muted feedback">@_settingsFeedback.Value</text>
+            </div>
+        </div>
+    }
+</div>
