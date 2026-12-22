@@ -33,7 +33,7 @@ RoboRelay 是 Windows 上的 Robocopy 单向同步工具。把常用的目录和
 
 ## 构建与验证
 
-使用 Windows、.NET 10 SDK、Visual Studio C++ 桌面生成工具和 Inno Setup 6。将 `ISCC.exe` 所在目录加入 PATH，然后运行：
+使用 Windows、.NET 11 SDK、Visual Studio C++ 桌面生成工具和 Inno Setup 6。将 `ISCC.exe` 所在目录加入 PATH，然后运行：
 
 ```powershell
 dotnet run --project tests -c Release
