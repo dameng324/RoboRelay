@@ -7,12 +7,16 @@
                 <Icon Document="@LucideIcons.RefreshCw" Size="12px" />
             </div>
             <text class="titlebar-title">RoboRelay</text>
-            <text class="titlebar-meta">@Updater.Current</text>
+            <text class="titlebar-subtitle">Robocopy 同步工作台</text>
+            <span class="titlebar-version">@Updater.Current</span>
         </div>
         <div class="titlebar-spacer"></div>
-        @if (ShowCustomWindowControls)
-        {
-            <div class="window-controls">
+        <div class="titlebar-right">
+            <div class="win-btn theme-win-btn" title="切换深浅色主题" @onclick="ToggleTheme">
+                <Icon Document="@(_dark.Value ? LucideIcons.Sun : LucideIcons.Moon)" Size="14px" />
+            </div>
+            @if (ShowCustomWindowControls)
+            {
                 <div class="win-btn" title="最小化" @onclick="MinimizeClick">
                     <Icon Document="@LucideIcons.Minus" Size="14px" />
                 </div>
@@ -22,26 +26,11 @@
                 <div class="win-btn win-close" title="关闭" @onclick="CloseClick">
                     <Icon Document="@LucideIcons.X" Size="14px" />
                 </div>
-            </div>
-        }
+            }
+        </div>
     </div>
     <div class="workspace-body">
     <div class="sidebar">
-        <div class="brand-row">
-            <div class="brand">
-                <div class="brand-mark">
-                    <Icon Document="@LucideIcons.RefreshCw" Size="16px" />
-                </div>
-                <div class="brand-text">
-                    <text class="brand-name">RoboRelay</text>
-                    <text class="brand-version">Robocopy 同步工作台 · @Updater.Current</text>
-                </div>
-            </div>
-            <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconSm" OnClick="_ => ToggleTheme()" title="切换深浅色主题">
-                <Icon Document="@(_dark.Value ? LucideIcons.Sun : LucideIcons.Moon)" Size="16px" />
-            </Button>
-        </div>
-
         <Button Variant="ButtonVariant.Default" Class="new-job-btn" OnClick="_ => NewClick()">
             <Icon Document="@LucideIcons.Plus" Size="15px" />
             <text>新建任务</text>
@@ -154,37 +143,40 @@
                 </div>
                 <div class="subtitle-row">
                     <span class="@SchedulePillClass()">@_schedule.Value</span>
-                    @if (_view.Value == "edit" && !string.IsNullOrWhiteSpace(editor.Source))
+                    @if (IsSavedJob(editor.Original.Id) && GetLatestRun(editor.Original.Id) is { } topLatest)
                     {
-                        <text class="muted top-path">@CompactPath(editor.Source) → @CompactPath(editor.Destination)</text>
+                        <span class="@ResultPillClass(topLatest.Result)">最近 @topLatest.Result</span>
+                    }
+                    @if (IsSavedJob(editor.Original.Id))
+                    {
+                        <text class="muted top-meta">@($"{editor.Threads} 线程 · 重试 {editor.Retries} 次")</text>
                     }
                 </div>
             </div>
             <div class="topbar-actions">
-                <div class="view-switcher">
-                    <Button Variant="@(_view.Value == "edit" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
-                            Size="ButtonSize.Sm" OnClick="_ => ShowEditView()">
-                        <Icon Document="@LucideIcons.LayoutDashboard" Size="14px" />
-                        <text>任务配置</text>
-                    </Button>
-                    <Button Variant="@(_view.Value == "history" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
-                            Size="ButtonSize.Sm" OnClick="_ => ShowHistoryView()">
-                        <Icon Document="@LucideIcons.Calendar" Size="14px" />
-                        <text>执行历史</text>
-                        @if (JobHistoryCount(editor.Original.Id) > 0)
+                <Tabs Value="@_view.Value" ValueChanged="SetView" Class="topbar-tabs">
+                    <TabsList Class="topbar-tabs-list">
+                        <TabsTrigger Value="edit" Class="topbar-tab-trigger">
+                            <Icon Document="@LucideIcons.LayoutDashboard" Size="14px" />
+                            <text>任务配置</text>
+                        </TabsTrigger>
+                        <TabsTrigger Value="history" Class="topbar-tab-trigger">
+                            <Icon Document="@LucideIcons.Calendar" Size="14px" />
+                            <text>执行历史</text>
+                            @if (JobHistoryCount(editor.Original.Id) > 0)
+                            {
+                                <span class="mini-count">@JobHistoryCount(editor.Original.Id)</span>
+                            }
+                        </TabsTrigger>
+                        @if (engine.IsRunning(editor.Original.Id) || _outputRun.Value is not null)
                         {
-                            <span class="mini-count">@JobHistoryCount(editor.Original.Id)</span>
+                            <TabsTrigger Value="live" Class="topbar-tab-trigger">
+                                <Icon Document="@LucideIcons.RefreshCw" Size="14px" />
+                                <text>实时输出</text>
+                            </TabsTrigger>
                         }
-                    </Button>
-                    @if (engine.IsRunning(editor.Original.Id) || _outputRun.Value is not null)
-                    {
-                        <Button Variant="@(_view.Value == "live" ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
-                                Size="ButtonSize.Sm" OnClick="_ => LiveClick()">
-                            <Icon Document="@LucideIcons.RefreshCw" Size="14px" />
-                            <text>实时输出</text>
-                        </Button>
-                    }
-                </div>
+                    </TabsList>
+                </Tabs>
             </div>
         </div>
 
@@ -192,20 +184,15 @@
         {
             <div class="content-area history-view">
                 <div class="history-toolbar">
-                    <div>
-                        <text class="content-title">执行历史</text>
-                        <text class="muted">保留每次执行的返回码、命令与 Unicode 日志</text>
-                    </div>
-                    <div class="filter-pills">
-                        <Button Variant="@(_historyFilter.Value == "all" ? ButtonVariant.Default : ButtonVariant.Outline)"
-                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryAll()">全部 (@_historyRuns.Count)</Button>
-                        <Button Variant="@(_historyFilter.Value == "success" ? ButtonVariant.Default : ButtonVariant.Outline)"
-                                Size="ButtonSize.Xs" OnClick="_ => SetHistorySuccess()">成功 (@HistoryCount("成功"))</Button>
-                        <Button Variant="@(_historyFilter.Value == "failed" ? ButtonVariant.Default : ButtonVariant.Outline)"
-                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryFailed()">异常 (@FailedHistoryCount())</Button>
-                        <Button Variant="@(_historyFilter.Value == "dry" ? ButtonVariant.Default : ButtonVariant.Outline)"
-                                Size="ButtonSize.Xs" OnClick="_ => SetHistoryDry()">试运行 (@DryHistoryCount())</Button>
-                    </div>
+                    <Tabs Value="@_historyFilter.Value" ValueChanged="SetHistoryFilter" Class="history-filter-tabs">
+                        <TabsList Class="history-filter-list">
+                            <TabsTrigger Value="all" Class="history-filter-trigger">全部 (@_historyRuns.Count)</TabsTrigger>
+                            <TabsTrigger Value="success" Class="history-filter-trigger">成功 (@HistoryCount("成功"))</TabsTrigger>
+                            <TabsTrigger Value="failed" Class="history-filter-trigger">异常 (@FailedHistoryCount())</TabsTrigger>
+                            <TabsTrigger Value="dry" Class="history-filter-trigger">试运行 (@DryHistoryCount())</TabsTrigger>
+                        </TabsList>
+                    </Tabs>
+                    <text class="muted">@(_historyRuns.Count == 0 ? "尚无记录" : $"共 {_historyRuns.Count} 次执行记录")</text>
                 </div>
 
                 @if (FilteredHistory().Count == 0)
@@ -216,71 +203,97 @@
                                 <Icon Document="@LucideIcons.Calendar" Size="20px" />
                             </EmptyMedia>
                             <EmptyTitle>@(_historyRuns.Count == 0 ? "暂无执行记录" : "当前筛选下无记录")</EmptyTitle>
-                            <EmptyDescription>@(_historyRuns.Count == 0 ? "可以先勾选「试运行 /L」预览差异，执行后的结果会出现在这里。" : "切换上方筛选条件查看其他记录。")</EmptyDescription>
+                            <EmptyDescription>@(_historyRuns.Count == 0 ? "可以先在任务配置中勾选「试运行 /L」预览差异，执行结果会保留在这里。" : "切换上方筛选标签查看其他记录。")</EmptyDescription>
                         </EmptyHeader>
                     </Empty>
                 }
-
-                <div class="history-list">
-                    @foreach (var run in FilteredHistory())
-                    {
-                        <Card @key="run.Key" Size="CardSize.Sm" Class="history-card">
-                            <CardHeader Class="history-card-header">
-                                <div class="history-meta-row">
-                                    <span class="@ResultPillClass(run.Result)">@run.Result</span>
-                                    <Badge Variant="BadgeVariant.Outline">@run.Mode</Badge>
-                                    <text class="history-time">@run.Started.LocalDateTime.ToString("yyyy-MM-dd  HH:mm:ss")</text>
-                                    <text class="muted history-summary">@HistorySummary(run)</text>
-                                </div>
-                                @if (run.Ended is not null && File.Exists(store.Log(run.JobId, run.Key)))
-                                {
-                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" OnClick="_ => OpenHistoryLog(run)">
-                                        <text>查看日志</text>
-                                    </Button>
-                                }
-                            </CardHeader>
-                            <CardContent Class="history-card-body">
-                                @if (run.Detail.Length > 0)
-                                {
-                                    <text class="history-detail">@run.Detail</text>
-                                }
-                                <div class="command-box">
-                                    <AwAUI.Controls.SelectableTextBlock Class="command-text" Text="@run.Command" />
-                                </div>
-                            </CardContent>
-                        </Card>
-                    }
-                </div>
-
-                @if (_selectedLog.Value is not null)
+                else
                 {
-                    <Card Size="CardSize.Sm" Class="log-viewer-card">
-                        <CardHeader Class="log-heading">
-                            <div class="log-title-row">
-                                <text class="section-title">Robocopy 日志</text>
-                                <Badge Variant="BadgeVariant.Secondary">第 @(_logPrevious.Count + 1) 页</Badge>
-                                <text class="muted">@_selectedLog.Value.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss") · @_selectedLog.Value.Mode</text>
-                            </div>
-                            <div class="button-row">
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logPrevious.Count == 0)" OnClick="_ => PreviousLog()">
-                                    <Icon Document="@LucideIcons.ChevronLeft" Size="13px" />
-                                    <text>上一页</text>
-                                </Button>
-                                <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logNext.Value is null)" OnClick="_ => NextLog()">
-                                    <text>下一页</text>
-                                    <Icon Document="@LucideIcons.ChevronRight" Size="13px" />
-                                </Button>
-                                <Button Variant="ButtonVariant.Ghost" Size="ButtonSize.IconXs" OnClick="_ => CloseHistoryLog()">
-                                    <Icon Document="@LucideIcons.X" Size="14px" />
-                                </Button>
-                            </div>
-                        </CardHeader>
-                        <CardContent Class="log-viewer-body">
-                            <div class="terminal-box">
-                                <AwAUI.Controls.SelectableTextBlock Class="log-text" Text="@_logText.Value" />
-                            </div>
-                        </CardContent>
-                    </Card>
+                    <div class="history-split">
+                        <div class="history-sidebar">
+                            @foreach (var run in FilteredHistory())
+                            {
+                                <div @key="run.Key" class="@HistoryItemClass(run)" @onclick="() => SelectHistoryRun(run)">
+                                    <div class="history-row-top">
+                                        <span class="@ResultPillClass(run.Result)">@run.Result</span>
+                                        <span class="history-mode-tag">@run.Mode</span>
+                                        @if (run.ExitCode is int rc)
+                                        {
+                                            <text class="history-rc">RC @rc</text>
+                                        }
+                                    </div>
+                                    <div class="history-row-mid">
+                                        <text class="history-row-time">@run.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss")</text>
+                                        @if (run.Ended is { } rowEnd)
+                                        {
+                                            <text class="history-row-dur">@($"{(rowEnd - run.Started).TotalSeconds:0.#}s")</text>
+                                        }
+                                    </div>
+                                    @if (run.Detail.Length > 0)
+                                    {
+                                        <text class="history-row-detail">@run.Detail</text>
+                                    }
+                                </div>
+                            }
+                        </div>
+
+                        <div class="history-detail-pane">
+                            @if (_selectedLog.Value is { } selected)
+                            {
+                                <div class="detail-header">
+                                    <div class="detail-header-left">
+                                        <div class="detail-title-row">
+                                            <span class="@ResultPillClass(selected.Result)">@selected.Result</span>
+                                            <Badge Variant="BadgeVariant.Outline">@selected.Mode</Badge>
+                                            <text class="detail-time">@selected.Started.LocalDateTime.ToString("yyyy-MM-dd  HH:mm:ss")</text>
+                                        </div>
+                                        <text class="muted detail-meta">@HistorySummary(selected)</text>
+                                    </div>
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Sm" OnClick="_ => CopyHistoryCommand(selected)">
+                                        <Icon Document="@LucideIcons.Copy" Size="13px" />
+                                        <text>复制命令</text>
+                                    </Button>
+                                </div>
+
+                                @if (selected.Detail.Length > 0)
+                                {
+                                    <text class="history-detail-msg">@selected.Detail</text>
+                                }
+
+                                <div class="detail-command-box">
+                                    <AwAUI.Controls.SelectableTextBlock Style="font-size: 11.5px; line-height: 1.45; color: var(--foreground); font-family: 'Cascadia Mono', Consolas, monospace;" Text="@selected.Command" />
+                                </div>
+
+                                <div class="detail-log-bar">
+                                    <div class="log-title-row">
+                                        <text class="section-title">Robocopy 日志</text>
+                                        @if (_logHasFile.Value)
+                                        {
+                                            <Badge Variant="BadgeVariant.Secondary">第 @(_logPrevious.Count + 1) 页</Badge>
+                                        }
+                                    </div>
+                                    <div class="button-row">
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(!_logHasFile.Value)" OnClick="_ => CopyHistoryLog()">
+                                            <Icon Document="@LucideIcons.Copy" Size="12px" />
+                                            <text>复制本页</text>
+                                        </Button>
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logPrevious.Count == 0)" OnClick="_ => PreviousLog()">
+                                            <Icon Document="@LucideIcons.ChevronLeft" Size="13px" />
+                                            <text>上一页</text>
+                                        </Button>
+                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.Xs" Disabled="@(_logLoading || _logNext.Value is null)" OnClick="_ => NextLog()">
+                                            <text>下一页</text>
+                                            <Icon Document="@LucideIcons.ChevronRight" Size="13px" />
+                                        </Button>
+                                    </div>
+                                </div>
+
+                                <div class="terminal-box detail-terminal">
+                                    <AwAUI.Controls.SelectableTextBlock Style="font-size: 12px; line-height: 1.5; color: var(--foreground); font-family: 'Cascadia Mono', Consolas, monospace;" Text="@_logText.Value" />
+                                </div>
+                            }
+                        </div>
+                    </div>
                 }
             </div>
         }
@@ -310,51 +323,20 @@
                     </Alert>
                 }
                 <div class="terminal-box live-terminal">
-                    <AwAUI.Controls.SelectableTextBlock Class="log-text live-log" Text="@_outputText.Value" />
+                    <AwAUI.Controls.SelectableTextBlock Style="font-size: 12px; line-height: 1.5; color: var(--foreground); font-family: 'Cascadia Mono', Consolas, monospace;" Text="@_outputText.Value" />
                 </div>
             </div>
         }
         else
         {
             <div class="content-area editor-view">
-                @if (IsSavedJob(editor.Original.Id))
-                {
-                    <div class="stats-grid">
-                        <div class="stat-card">
-                            <text class="stat-label">调度策略</text>
-                            <text class="stat-value">@StatScheduleValue()</text>
-                            <text class="stat-hint">@StatScheduleHint()</text>
-                        </div>
-                        <div class="stat-card">
-                            <text class="stat-label">复制参数</text>
-                            <text class="stat-value">@($"{editor.Threads} 线程 · 重试 {editor.Retries} 次")</text>
-                            <text class="stat-hint">@(editor.EmptyDirectories ? "包含空目录" : "跳过空目录") · @(editor.Restartable ? "断点续传" : "标准模式")</text>
-                        </div>
-                        <div class="stat-card">
-                            <text class="stat-label">最近执行</text>
-                            <div class="stat-value-row">
-                                @if (GetLatestRun(editor.Original.Id) is { } latest)
-                                {
-                                    <span class="@ResultPillClass(latest.Result)">@latest.Result</span>
-                                    <text class="stat-value-inline">@latest.Mode</text>
-                                }
-                                else
-                                {
-                                    <text class="stat-value">尚未执行</text>
-                                }
-                            </div>
-                            <text class="stat-hint">@StatLatestHint()</text>
+                <Card Size="CardSize.Sm" Class="section-card">
+                    <div class="card-inline-top">
+                        <div class="header-text-col">
+                            <text class="card-heading">基本配置</text>
+                            <text class="card-desc">源目录单向复制到目标目录，始终保留目标目录独有的文件。</text>
                         </div>
                     </div>
-                }
-
-                <Card Size="CardSize.Sm" Class="section-card">
-                    <CardHeader Class="section-card-header">
-                        <div class="header-text-col">
-                            <CardTitle>基本信息与目录</CardTitle>
-                            <CardDescription>单向复制源文件到目标位置，始终保留目标目录独有的文件。</CardDescription>
-                        </div>
-                    </CardHeader>
                     <CardContent Class="section-card-body">
                         <div class="top-form-grid">
                             <div class="field">
@@ -362,18 +344,15 @@
                                 <Input Value="@editor.Name" ValueChanged="SetName" Placeholder="例如：工作文档每日备份" />
                             </div>
                             <div class="field">
-                                <Label>手动执行默认时限（分钟）</Label>
-                                <div class="limit-inline">
-                                    <div class="stepper">
-                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(-5)">
-                                            <Icon Document="@LucideIcons.Minus" Size="13px" />
-                                        </Button>
-                                        <Input Value="@editor.MaxRunMinutes.ToString()" ValueChanged="SetMaxRunText" Placeholder="0" Class="stepper-input" />
-                                        <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(5)">
-                                            <Icon Document="@LucideIcons.Plus" Size="13px" />
-                                        </Button>
-                                    </div>
-                                    <text class="muted">0 为不限时</text>
+                                <Label>手动执行默认时限（分钟，0 为不限）</Label>
+                                <div class="stepper">
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(-5)">
+                                        <Icon Document="@LucideIcons.Minus" Size="13px" />
+                                    </Button>
+                                    <Input Value="@editor.MaxRunMinutes.ToString()" ValueChanged="SetMaxRunText" Placeholder="0" Class="stepper-input" />
+                                    <Button Variant="ButtonVariant.Outline" Size="ButtonSize.IconSm" OnClick="_ => StepMaxRun(5)">
+                                        <Icon Document="@LucideIcons.Plus" Size="13px" />
+                                    </Button>
                                 </div>
                             </div>
                         </div>
@@ -388,14 +367,6 @@
                                         <text>浏览…</text>
                                     </Button>
                                 </div>
-                            </div>
-                            <div class="flow-divider">
-                                <span class="flow-line"></span>
-                                <span class="flow-chip">
-                                    <Icon Document="@LucideIcons.ArrowDown" Size="12px" />
-                                    <text>单向镜像同步（保留目标独有文件）</text>
-                                </span>
-                                <span class="flow-line"></span>
                             </div>
                             <div class="field">
                                 <Label>目标目录</Label>
@@ -412,7 +383,7 @@
                 </Card>
 
                 <Tabs Value="@_activeTab.Value" ValueChanged="SetActiveTab" Class="options-tabs">
-                    <TabsList Class="options-tabs-list">
+                    <TabsList Variant="TabsListVariant.Line" Class="options-tabs-list">
                         <TabsTrigger Value="schedule" Class="options-tab-trigger">
                             <Icon Document="@LucideIcons.Calendar" Size="14px" />
                             <text>每日执行</text>

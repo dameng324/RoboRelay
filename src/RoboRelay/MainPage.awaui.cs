@@ -20,6 +20,18 @@ public partial class MainPage
     [DllImport("comctl32.dll")]
     private static extern IntPtr DefSubclassProc(IntPtr hwnd, uint message, UIntPtr wParam, IntPtr lParam);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern uint ExtractIconExW(string file, int index, IntPtr[]? large, IntPtr[]? small, uint count);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessageW(IntPtr hwnd, uint message, UIntPtr wParam, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private IntPtr smallIconHandle;
+    private IntPtr largeIconHandle;
+
     private static readonly WindowSubclassProc PowerMessageHandler = HandlePowerMessage;
     private static readonly UIntPtr PowerSubclassId = new(1);
 
@@ -38,6 +50,7 @@ public partial class MainPage
     private bool outputReading, outputSettled, settingsDownloading;
     private bool _logLoading;
     private long _logCurrentOffset;
+    private int _logLoadGeneration;
     private string _runningSignature = "";
     private IntPtr powerHwnd;
     private GCHandle powerTarget;
@@ -80,6 +93,7 @@ public partial class MainPage
     private readonly State<string> _outputLimit = new("");
     private readonly State<string> _outputText = new("");
     private readonly State<string> _logText = new("");
+    private readonly State<bool> _logHasFile = new(false);
     private readonly State<long?> _logNext = new((long?)null);
     private readonly State<RunRecord?> _outputRun = new((RunRecord?)null);
     private readonly State<RunRecord?> _selectedLog = new((RunRecord?)null);
@@ -126,7 +140,7 @@ public partial class MainPage
         target.MinHeight = 620;
         target.NonClientHitTest = point =>
         {
-            if (point.Y < 36 && point.X < target.ClientSize.Width - 140)
+            if (point.Y < 38 && point.X < target.ClientSize.Width - 186)
                 return WindowHitTestKind.Caption;
             return WindowHitTestKind.Client;
         };
@@ -134,6 +148,7 @@ public partial class MainPage
         target.Opened += _ =>
         {
             ApplyTheme();
+            ApplyTaskbarIcon(target);
             _isMaximized.Value = target.IsMaximized;
             clock.PowerChanged(false, DateTime.Now);
             timer.Change(500, 500);
@@ -151,9 +166,31 @@ public partial class MainPage
             ShadcnTheme.Apply(root, _dark.Value, ShadcnBaseColor.Slate, ShadcnAccentColor.Blue, ShadcnRadius.Default);
     }
 
+    private void ApplyTaskbarIcon(Window target)
+    {
+        if (target.TryGetPlatformHandle() is not { IsValid: true } handle) return;
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe) || !File.Exists(exe)) return;
+        var large = new IntPtr[1];
+        var small = new IntPtr[1];
+        var count = ExtractIconExW(exe, 0, large, small, 1);
+        if (count == 0) return;
+        const uint wmSetIcon = 0x0080;
+        if (large[0] != IntPtr.Zero)
+        {
+            largeIconHandle = large[0];
+            SendMessageW(handle.Handle, wmSetIcon, (UIntPtr)1, largeIconHandle);
+        }
+        if (small[0] != IntPtr.Zero)
+        {
+            smallIconHandle = small[0];
+            SendMessageW(handle.Handle, wmSetIcon, (UIntPtr)0, smallIconHandle);
+        }
+    }
+
     private void TitleBarPointerDown(PointerEvent e)
     {
-        if (window is not null && e.Button == PointerButtons.Left && e.Position.X < window.ClientSize.Width - 140)
+        if (window is not null && e.Button == PointerButtons.Left && e.Position.X < window.ClientSize.Width - 186)
             window.BeginDragMove();
     }
 
@@ -211,6 +248,8 @@ public partial class MainPage
         disposed = true;
         timer.Dispose();
         if (powerTarget.IsAllocated) powerTarget.Free();
+        if (smallIconHandle != IntPtr.Zero) { DestroyIcon(smallIconHandle); smallIconHandle = IntPtr.Zero; }
+        if (largeIconHandle != IntPtr.Zero) { DestroyIcon(largeIconHandle); largeIconHandle = IntPtr.Zero; }
         WindowsSystem.KeepAwake(false);
     }
 
@@ -616,10 +655,88 @@ public partial class MainPage
     private void ShowHistoryView()
     {
         _outputRun.Value = null;
-        _selectedLog.Value = null;
         _historyRuns = store.Runs(editor.Original.Id).ToList();
         _view.Value = "history";
+        EnsureHistorySelection();
         _revision.Value++;
+    }
+
+    private void SetView(string? value)
+    {
+        if (value is null || value == _view.Value) return;
+        switch (value)
+        {
+            case "edit":
+                ShowEditView();
+                break;
+            case "history":
+                ShowHistoryView();
+                break;
+            case "live":
+                LiveClick();
+                break;
+        }
+    }
+
+    private void EnsureHistorySelection()
+    {
+        var list = FilteredHistory();
+        if (list.Count == 0)
+        {
+            CloseHistoryLog();
+            return;
+        }
+        if (_selectedLog.Value is { } current && list.Any(r => r.Key == current.Key))
+            return;
+        SelectHistoryRun(list[0]);
+    }
+
+    private string HistoryItemClass(RunRecord run) =>
+        _selectedLog.Value?.Key == run.Key ? "history-list-item selected" : "history-list-item";
+
+    private void SelectHistoryRun(RunRecord run)
+    {
+        _selectedLog.Value = run;
+        _logPrevious.Clear();
+        _logCurrentOffset = 0;
+        _logNext.Value = null;
+        var path = store.Log(run.JobId, run.Key);
+        if (run.Ended is not null && File.Exists(path))
+        {
+            _logPath = path;
+            _logHasFile.Value = true;
+            _logText.Value = "正在加载日志…";
+            _ = LoadLogPage(0, false);
+        }
+        else
+        {
+            _logLoadGeneration++;
+            _logLoading = false;
+            _logPath = null;
+            _logHasFile.Value = false;
+            _logText.Value = run.Ended is null ? "任务正在执行中，可切换到「实时输出」查看。" : "本次执行没有生成 Robocopy 日志文件。";
+        }
+        _revision.Value++;
+    }
+
+    private async void CopyHistoryCommand(RunRecord run)
+    {
+        try
+        {
+            await Platform.Clipboard.SetTextAsync(run.Command);
+            _toasts.Success("已复制命令", run.Started.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"));
+        }
+        catch (Exception e) { _toasts.Error("无法复制命令", e.Message); }
+    }
+
+    private async void CopyHistoryLog()
+    {
+        try
+        {
+            await Platform.Clipboard.SetTextAsync(_logText.Value);
+            _toasts.Success("已复制本页日志", $"第 {_logPrevious.Count + 1} 页");
+        }
+        catch (Exception e) { _toasts.Error("无法复制日志", e.Message); }
     }
 
     private void LiveClick()
@@ -686,31 +803,31 @@ public partial class MainPage
         finally { outputReading = false; }
     }
 
-    private void OpenHistoryLog(RunRecord run)
-    {
-        if (_logLoading) return;
-        _selectedLog.Value = run;
-        _logPrevious.Clear();
-        _logCurrentOffset = 0;
-        _logPath = store.Log(run.JobId, run.Key);
-        _ = LoadLogPage(0, false);
-    }
+    private void OpenHistoryLog(RunRecord run) => SelectHistoryRun(run);
 
     private void CloseHistoryLog()
     {
+        _logLoadGeneration++;
+        _logLoading = false;
         _selectedLog.Value = null;
         _logPath = null;
+        _logHasFile.Value = false;
+        _logNext.Value = null;
+        _logPrevious.Clear();
         _logText.Value = "";
         _revision.Value++;
     }
 
     private async Task LoadLogPage(long offset, bool forward)
     {
-        if (_logPath is null || _logLoading) return;
+        var path = _logPath;
+        if (path is null) return;
+        var generation = ++_logLoadGeneration;
         _logLoading = true;
         try
         {
-            var page = await Store.ReadLogPage(_logPath, offset);
+            var page = await Store.ReadLogPage(path, offset);
+            if (generation != _logLoadGeneration) return;
             if (forward) _logPrevious.Push(_logCurrentOffset);
             _logCurrentOffset = offset;
             _logText.Value = page.Text.Length == 0 ? "日志为空。" : page.Text;
@@ -718,12 +835,16 @@ public partial class MainPage
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
-            _logText.Value = $"无法读取日志。{e.Message}";
+            if (generation == _logLoadGeneration)
+                _logText.Value = $"无法读取日志。{e.Message}";
         }
         finally
         {
-            _logLoading = false;
-            _revision.Value++;
+            if (generation == _logLoadGeneration)
+            {
+                _logLoading = false;
+                _revision.Value++;
+            }
         }
     }
 
@@ -1018,10 +1139,13 @@ public partial class MainPage
     private void SetSearch(string value) { _search.Value = value; _revision.Value++; }
     private void ClearSearch() { _search.Value = ""; _revision.Value++; }
     private void SetActiveTab(string? value) { if (value is not null) { _activeTab.Value = value; _revision.Value++; } }
-    private void SetHistoryAll() { _historyFilter.Value = "all"; _revision.Value++; }
-    private void SetHistorySuccess() { _historyFilter.Value = "success"; _revision.Value++; }
-    private void SetHistoryFailed() { _historyFilter.Value = "failed"; _revision.Value++; }
-    private void SetHistoryDry() { _historyFilter.Value = "dry"; _revision.Value++; }
+    private void SetHistoryFilter(string? value)
+    {
+        if (value is null || value == _historyFilter.Value) return;
+        _historyFilter.Value = value;
+        EnsureHistorySelection();
+        _revision.Value++;
+    }
 
     private void AddSlot() => editor.Slots.Add(new SlotEditor("22:00", editor.MaxRunMinutes));
     private void RemoveSlot(SlotEditor slot) => editor.Slots.Remove(slot);

@@ -9,10 +9,13 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AwAUIUseDesktop>true</AwAUIUseDesktop>
     <AwAUIUseMarkup>true</AwAUIUseMarkup>
-    <Version>0.1.10</Version>
+    <Version>0.1.11</Version>
     <Product>RoboRelay</Product>
     <ApplicationIcon>Assets\RoboRelay.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Assets\RoboRelay.ico" LogicalName="RoboRelay.ico" />
+  </ItemGroup>
   <ItemGroup>
     <PackageReference Include="AwAUI.Desktop.Windows" Version="0.3.7" />
     <PackageReference Include="AwAUI.Controls" Version="0.3.7" />

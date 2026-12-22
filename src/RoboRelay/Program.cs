@@ -1,6 +1,8 @@
 using System.Runtime.InteropServices;
 using AwAUI;
 using AwAUI.Desktop;
+using AwAUI.Graphics;
+using AwAUI.Imaging;
 using AwAUI.Platform;
 using AwAUI.Shadcn;
 using AwAUI.UI;
@@ -60,10 +62,28 @@ internal sealed class RoboRelayApplication : Application
         {
             Title = "RoboRelay",
             Size = new Size(1180, 840),
+            Icon = LoadWindowIcon(),
             Decorations = WindowDecorations.ExtendClientArea,
             CornerPreference = WindowCornerPreference.Round,
         }) { Content = page };
         page.AttachWindow(window);
         desktop.MainWindow = window;
+    }
+
+    private static Bitmap? LoadWindowIcon()
+    {
+        try
+        {
+            using var stream = typeof(RoboRelayApplication).Assembly.GetManifestResourceStream("RoboRelay.ico");
+            if (stream is null) return null;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var bytes = ms.ToArray();
+            return IcoCodec.Decode(bytes);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
     }
 }
